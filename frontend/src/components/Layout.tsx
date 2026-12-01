@@ -125,24 +125,25 @@ export default function Layout() {
 
       {/* 모바일 하단 네비게이션 */}
       <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-card border-t border-border z-50 flex">
-        {NAV.map(({ to, label, icon }) => (
+        {/* 7개라 좁은 폰에서도 한 줄에 들어가도록 글자를 조금 줄이고 줄바꿈 없이 */}
+        {[...NAV, { to: '/ai-filter', label: 'AI 필터', icon: '◆' }].map(({ to, label, icon }) => (
           <NavLink
             key={to}
             to={to}
             className={({ isActive }) =>
-              `flex-1 flex flex-col items-center justify-center py-2 text-xs transition-colors ${
+              `flex-1 min-w-0 flex flex-col items-center justify-center py-2 text-[11px] whitespace-nowrap transition-colors ${
                 isActive ? 'text-accent' : 'text-gray-500'
               }`
             }
           >
             <span className="text-lg leading-tight">{icon}</span>
-            <span className="mt-0.5 leading-tight">{label.replace(' ', ' ')}</span>
+            <span className="mt-0.5 leading-tight">{label}</span>
           </NavLink>
         ))}
         <NavLink
           to="/profile"
           className={({ isActive }) =>
-            `relative flex-1 flex flex-col items-center justify-center py-2 text-xs transition-colors ${
+            `relative flex-1 min-w-0 flex flex-col items-center justify-center py-2 text-[11px] whitespace-nowrap transition-colors ${
               isActive ? 'text-accent' : 'text-gray-500'
             }`
           }
