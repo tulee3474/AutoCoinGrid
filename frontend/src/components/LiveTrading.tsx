@@ -55,7 +55,7 @@ export default function LiveTrading() {
   const [strategies, setStrategies]       = useState<StrategyConfig[]>([]);
   const [hasApiKeys, setHasApiKeys]       = useState<boolean | null>(null);
   const [account, setAccount]             = useState<LiveAccountInfo | null>(null);
-  // 원금 점검 (바이낸스 income 조회라 5분마다만)
+  // 초기 자금 계산 (바이낸스 income 조회라 5분마다만)
   const [recon, setRecon] = useState<LiveReconcile | null>(null);
   const [showRecon, setShowRecon] = useState(false);
   useEffect(() => {
@@ -319,16 +319,18 @@ export default function LiveTrading() {
             <div className="mt-3 text-xs text-gray-400 bg-surface rounded-lg px-3 py-2">
               <button onClick={() => setShowRecon(v => !v)} className="w-full flex flex-wrap items-center justify-between gap-2 text-left">
                 <span>
-                  원금 점검: 지갑 잔고 ${recon.walletBalance.toFixed(2)} − 청산 거래 순손익 {recon.closedNet >= 0 ? '+' : '-'}${Math.abs(recon.closedNet).toFixed(2)}
-                  {' '}− 보유 중 {recon.openPositions}개가 이미 낸 펀딩·수수료 {(recon.openFunding + recon.openCommission) >= 0 ? '+' : '-'}${Math.abs(recon.openFunding + recon.openCommission).toFixed(2)}
-                  {' '}= <span className="text-gray-100 font-semibold">${recon.principal.toFixed(2)}</span>
+                  초기 자금 <span className="text-gray-100 font-semibold text-sm">${recon.principal.toFixed(2)}</span>
+                  <span className="text-gray-600">
+                    {' '}= 지갑 잔고 ${recon.walletBalance.toFixed(2)} − 청산 거래 순손익 {recon.closedNet >= 0 ? '+' : '-'}${Math.abs(recon.closedNet).toFixed(2)}
+                    {' '}− 보유 중 {recon.openPositions}개가 이미 낸 펀딩·수수료 {(recon.openFunding + recon.openCommission) >= 0 ? '+' : '-'}${Math.abs(recon.openFunding + recon.openCommission).toFixed(2)}
+                  </span>
                 </span>
                 <span className="text-gray-600">{showRecon ? '▲' : '▼ 설명'}</span>
               </button>
               {showRecon && (
                 <div className="mt-2 space-y-1 text-gray-500">
                   <p>
-                    입금·출금이 없으면 이 값(원금)이 일정해야 합니다. 바이낸스 지갑 잔고에는 보유 중 포지션의 진입 수수료와 지금까지 낸 펀딩비가
+                    초기 자금은 거래 기록으로 거꾸로 계산한 값이라, 입금·출금이 없으면 일정해야 합니다 (입출금하면 그만큼 바뀜). 바이낸스 지갑 잔고에는 보유 중 포지션의 진입 수수료와 지금까지 낸 펀딩비가
                     이미 빠져 있지만, 앱의 순손익에는 청산 후에야 들어가서 '지갑 잔고 − 순손익'만 보면 보유 기간 동안 매일 움직입니다.
                   </p>
                   <p>
