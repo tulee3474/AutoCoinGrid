@@ -5,7 +5,7 @@ import {
   startLiveScanner, stopLiveScanner, forceStopLiveScanner,
   isLiveRunning, isLiveStopping,
   getLiveLog, getLivePositionsEnriched, getLiveTradeLogs, getLiveTradeLogsPaginated, closeLivePositionManual,
-  getLiveAccountInfo
+  getLiveAccountInfo, getOpenPositionCosts
 } from '../services/liveTrader';
 import prisma from '../lib/prisma';
 import { encrypt, decrypt } from '../lib/crypto';
@@ -67,6 +67,25 @@ router.get('/account', requireAuth, async (req: AuthRequest, res: Response) => {
     }
     res.status(500).json({ error: apiErr, diag });
   }
+});
+
+// GET /api/live/reconcile — 원금 점검: 지갑 잔고 − 청산 거래 순손익 − 보유 중 포지션이 이미 낸 펀딩·수수료
+// (입출금이 없으면 이 값이 일정해야 함. 거래 기록이 지워졌거나 앱 밖에서 거래했으면 그만큼 어긋남)
+router.get('/reconcile', requireAuth, async (req: AuthRequest, res: Response) => {
+  const [account, open, agg] = await Promise.all([
+    getLiveAccountInfo(req.userId!),
+    getOpenPositionCosts(req.userId!),
+    prisma.liveTradeLog.aggregate({ where: { userId: req.userId }, _sum: { pnlUsdt: true, fundingFee: true, commission: true }, _count: true }),
+  ]);
+  const closedNet = (agg._sum.pnlUsdt ?? 0) + (agg._sum.fundingFee ?? 0) + (agg._sum.commission ?? 0);
+  const openCosts = open.funding + open.commission;
+  const unsynced = await prisma.liveTradeLog.count({ where: { userId: req.userId, feesSynced: false } });
+  res.json({
+    walletBalance: account.totalWalletBalance, closedNet, closedTrades: agg._count,
+    openFunding: open.funding, openCommission: open.commission, openPositions: open.positions, perPosition: open.perPosition,
+    principal: account.totalWalletBalance - closedNet - openCosts,
+    unsyncedTrades: unsynced,
+  });
 });
 
 // GET /api/live/status

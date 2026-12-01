@@ -268,6 +268,15 @@ export interface LiveAccountInfo {
   totalMarginBalance:    number;
 }
 
+// 원금 점검: 지갑 잔고 − 청산 거래 순손익 − 보유 중 포지션이 이미 낸 펀딩·수수료 (입출금이 없으면 일정)
+export interface LiveReconcile {
+  walletBalance: number; closedNet: number; closedTrades: number;
+  openFunding: number; openCommission: number; openPositions: number;
+  perPosition: { symbol: string; side: string; openedAt: number; funding: number; commission: number }[];
+  principal: number; unsyncedTrades: number;
+}
+export const getLiveReconcile = () => api.get('/live/reconcile', { timeout: 60_000 }).then(r => r.data as LiveReconcile);
+
 export const getLiveAccount = () =>
   api.get('/live/account').then(r => r.data as LiveAccountInfo);
 

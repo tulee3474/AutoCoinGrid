@@ -4,7 +4,7 @@ import { useWebSocket } from '../hooks/useWebSocket';
 import {
   getLiveStatus, startLiveScanner, stopLiveScanner, forceStopLiveScanner,
   getLivePositions, getLiveLogs, getLiveScanLog, getLiveStats, getLiveStrategyStats,
-  getLiveAccount, closeLivePosition, extendLivePosition, clearLiveLogs, editLiveLog, getStrategies, toggleStrategy, deleteStrategy, getMe,
+  getLiveAccount, getLiveReconcile, LiveReconcile, closeLivePosition, extendLivePosition, clearLiveLogs, editLiveLog, getStrategies, toggleStrategy, deleteStrategy, getMe,
   LivePosition, LiveTradeLog, ScanLogEntry, LiveAccountInfo, LiveStats
 } from '../utils/api';
 import { StrategyConfig, Side } from '../types';
@@ -55,6 +55,15 @@ export default function LiveTrading() {
   const [strategies, setStrategies]       = useState<StrategyConfig[]>([]);
   const [hasApiKeys, setHasApiKeys]       = useState<boolean | null>(null);
   const [account, setAccount]             = useState<LiveAccountInfo | null>(null);
+  // 원금 점검 (바이낸스 income 조회라 5분마다만)
+  const [recon, setRecon] = useState<LiveReconcile | null>(null);
+  const [showRecon, setShowRecon] = useState(false);
+  useEffect(() => {
+    const load = () => getLiveReconcile().then(setRecon).catch(() => {});
+    load();
+    const id = setInterval(load, 5 * 60_000);
+    return () => clearInterval(id);
+  }, []);
   const [accountError, setAccountError]   = useState<string | null>(null);
   const [accountDiag, setAccountDiag]     = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading]             = useState(true);
@@ -305,7 +314,38 @@ export default function LiveTrading() {
                 </div>
               ))}
             </div>
-          ) : accountError ? (
+          ) : null}
+          {account && recon && (
+            <div className="mt-3 text-xs text-gray-400 bg-surface rounded-lg px-3 py-2">
+              <button onClick={() => setShowRecon(v => !v)} className="w-full flex flex-wrap items-center justify-between gap-2 text-left">
+                <span>
+                  원금 점검: 지갑 잔고 ${recon.walletBalance.toFixed(2)} − 청산 거래 순손익 {recon.closedNet >= 0 ? '+' : '-'}${Math.abs(recon.closedNet).toFixed(2)}
+                  {' '}− 보유 중 {recon.openPositions}개가 이미 낸 펀딩·수수료 {(recon.openFunding + recon.openCommission) >= 0 ? '+' : '-'}${Math.abs(recon.openFunding + recon.openCommission).toFixed(2)}
+                  {' '}= <span className="text-gray-100 font-semibold">${recon.principal.toFixed(2)}</span>
+                </span>
+                <span className="text-gray-600">{showRecon ? '▲' : '▼ 설명'}</span>
+              </button>
+              {showRecon && (
+                <div className="mt-2 space-y-1 text-gray-500">
+                  <p>
+                    입금·출금이 없으면 이 값(원금)이 일정해야 합니다. 바이낸스 지갑 잔고에는 보유 중 포지션의 진입 수수료와 지금까지 낸 펀딩비가
+                    이미 빠져 있지만, 앱의 순손익에는 청산 후에야 들어가서 '지갑 잔고 − 순손익'만 보면 보유 기간 동안 매일 움직입니다.
+                  </p>
+                  <p>
+                    그래도 값이 움직이면: 입출금, 앱 밖(바이낸스 앱)에서 한 거래, 삭제된 거래 기록, 아직 수수료·펀딩이 반영 안 된 거래
+                    {recon.unsyncedTrades > 0 && ` (지금 ${recon.unsyncedTrades}건)`}, 최근 30일보다 오래된 거래의 손익 추정 오차가 원인입니다.
+                    보유 중 비용은 5분마다 갱신됩니다.
+                  </p>
+                  {recon.perPosition.length > 0 && (
+                    <p className="num">
+                      {recon.perPosition.map(p => `${p.symbol.replace('USDT', '')} 펀딩 ${p.funding.toFixed(2)} 수수료 ${p.commission.toFixed(2)}`).join(' · ')}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+          {!account && accountError ? (
             <div className="text-xs text-down bg-down/5 border border-down/20 rounded-lg px-3 py-2 space-y-1">
               <div>⚠ 잔고 조회 실패: {accountError}</div>
               {accountDiag && (
@@ -316,9 +356,9 @@ export default function LiveTrading() {
                 </div>
               )}
             </div>
-          ) : (
+          ) : !account ? (
             <div className="text-xs text-gray-500 text-center py-3">잔고 조회 중...</div>
-          )}
+          ) : null}
         </div>
       )}
 

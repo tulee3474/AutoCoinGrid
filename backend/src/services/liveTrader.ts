@@ -1315,6 +1315,43 @@ export function startLiveScanner(userId: string, broadcast: (data: unknown) => v
 
 // ── 사용자 Binance 계좌 정보 ──────────────────────────────────
 
+// ── 보유 중 포지션이 이미 낸 펀딩·수수료 (원금 점검용) ────────────────
+// 바이낸스 지갑 잔고에는 보유 중 포지션의 진입·그리드 수수료와 지금까지의 펀딩이 이미 빠져 있지만,
+// 앱의 순손익(거래 기록)에는 청산 후에야 들어감 → '지갑 잔고 − 순손익'이 보유 기간 동안 매일 움직임.
+// 이 값을 함께 빼면 입출금이 없는 한 일정한 '원금'이 나옴. income 조회(weight 30)라 사용자별 5분 캐시
+const openCostCache = new Map<string, { at: number; data: OpenPositionCosts }>();
+export interface OpenPositionCosts {
+  funding: number; commission: number; positions: number;
+  perPosition: { symbol: string; side: string; openedAt: number; funding: number; commission: number }[];
+}
+export async function getOpenPositionCosts(userId: string): Promise<OpenPositionCosts> {
+  const c = openCostCache.get(userId);
+  if (c && Date.now() - c.at < 5 * 60_000) return c.data;
+  const positions = await prisma.livePosition.findMany({ where: { userId }, select: { symbol: true, side: true, openedAt: true } });
+  const data: OpenPositionCosts = { funding: 0, commission: 0, positions: positions.length, perPosition: [] };
+  if (positions.length > 0) {
+    const binanceSvc = await getUserBinance(userId);
+    const start = Math.min(...positions.map(p => p.openedAt.getTime())) - 60_000;
+    const end = Date.now();
+    const funding: any[] = [], comm: any[] = [];
+    for (let s = start; s < end; s = s + 7 * 86_400_000) {
+      const e = Math.min(s + 7 * 86_400_000 - 1, end);
+      funding.push(...await binanceSvc.getIncomeAll('FUNDING_FEE', s, e));
+      comm.push(...await binanceSvc.getIncomeAll('COMMISSION', s, e));
+    }
+    for (const p of positions) {
+      const from = p.openedAt.getTime() - 60_000;
+      const mine = (r: any) => r.symbol === p.symbol && Number(r.time) >= from;
+      const f = funding.filter(mine).reduce((a, r) => a + parseFloat(r.income || '0'), 0);
+      const cm = comm.filter(mine).reduce((a, r) => a + parseFloat(r.income || '0'), 0);
+      data.funding += f; data.commission += cm;
+      data.perPosition.push({ symbol: p.symbol, side: p.side, openedAt: p.openedAt.getTime(), funding: f, commission: cm });
+    }
+  }
+  openCostCache.set(userId, { at: Date.now(), data });
+  return data;
+}
+
 export async function getLiveAccountInfo(userId: string) {
   const binanceSvc = await getUserBinance(userId);
   const info = await binanceSvc.getAccountInfo();
