@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { getStrategies, getMlFilter, trainMlFilter, updateMlFilter, deleteMlFilter, downloadMlSamples, MlFilterInfo, MlDataInfo, MlJobInfo, MlThresholdRow, MlTarget } from '../utils/api';
+import { getStrategies, getMlFilter, trainMlFilter, updateMlFilter, deleteMlFilter, downloadMlSamples, deleteMlData, MlFilterInfo, MlDataInfo, MlJobInfo, MlThresholdRow, MlTarget } from '../utils/api';
 import { StrategyConfig } from '../types';
 import { fmtDate, fmtDateTime } from '../utils/datetime';
 import AiDecisions from './AiDecisions';
@@ -205,6 +205,16 @@ export default function AiFilter() {
               className="px-3 py-1.5 rounded-lg text-xs border border-border text-gray-400 hover:text-gray-200 disabled:opacity-40"
             >
               CSV 내려받기
+            </button>
+            <button
+              onClick={() => {
+                if (!confirm('저장된 학습 데이터(백테스트·실거래 표본)를 모두 삭제할까요?\n학습된 모델과 AI 판정 기록은 그대로이고, 다음 학습 때 처음부터 다시 수집합니다(10~20분).')) return;
+                run(async () => { const r = await deleteMlData(strategyId); alert(`학습 데이터 ${r.deleted}건 삭제 — 바로 다시 학습할 수 있습니다`); });
+              }}
+              disabled={busy || training || data.backtest.count + data.live.count === 0}
+              className="px-3 py-1.5 rounded-lg text-xs border border-border text-gray-500 hover:text-down hover:border-down/30 disabled:opacity-40"
+            >
+              학습 데이터 삭제
             </button>
           </div>
           <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-border/50">

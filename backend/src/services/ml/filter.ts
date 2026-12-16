@@ -45,6 +45,12 @@ async function loadModel(strategyId: string, f: MlFilterState): Promise<GbdtMode
 }
 export function forgetModel(strategyId: string) { modelCache.delete(strategyId); }
 
+// 판정 기록을 지웠을 때 메모리에 남은 '24시간 유지' 판정도 함께 지움 — 안 지우면 지운 판정이 계속 적용됨
+export function forgetDecisions(strategyId: string) {
+  for (const k of decisions.keys()) if (k.startsWith(`${strategyId}:`)) decisions.delete(k);
+  for (const k of failures.keys()) if (k.startsWith(`${strategyId}:`)) failures.delete(k);
+}
+
 export interface MlCheckContext {
   userId: string;
   price: number;   // 신호 가격 (판정 기록·사후 평가의 진입가)

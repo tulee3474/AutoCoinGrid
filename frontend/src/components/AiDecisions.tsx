@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { getMlDecisions, evaluateMlDecisions, downloadMlDecisions, MlDecisionRow, MlDecisionSummary } from '../utils/api';
+import { getMlDecisions, evaluateMlDecisions, downloadMlDecisions, deleteMlDecisions, deleteMlDecision, MlDecisionRow, MlDecisionSummary } from '../utils/api';
 import { fmtDateTime } from '../utils/datetime';
 
 // AI 판정 기록 — 차단/통과한 신호를 "그때 진입했다면?"으로 사후 시뮬레이션해 AI가 맞았는지 보여줌
@@ -37,6 +37,30 @@ export default function AiDecisions({ strategyId }: { strategyId: string }) {
     const id = setInterval(load, 60_000);
     return () => clearInterval(id);
   }, [load]);
+
+  // 판정 기록 삭제 — 설정·코드가 잘못됐던 기간의 기록 정리용
+  const [showDelete, setShowDelete] = useState(false);
+  const [deleteBefore, setDeleteBefore] = useState(() => new Date().toISOString().slice(0, 10));
+  const targetLabel = target === 'paper' ? '가상 지갑' : target === 'live' ? '실제 거래' : '전체(가상+실거래)';
+  const removeMany = async (all: boolean) => {
+    // 입력한 날짜의 00:00(한국 시간) 이전 판정
+    const before = all ? undefined : new Date(`${deleteBefore}T00:00:00+09:00`).getTime();
+    const what = all ? `${targetLabel} 판정 기록 전체` : `${deleteBefore} 이전 ${targetLabel} 판정 기록`;
+    if (!confirm(`${what}을(를) 삭제할까요? 되돌릴 수 없습니다.\n(삭제한 기록은 정확도 통계·학습·입력값 점검에서 빠집니다)`)) return;
+    setBusy(true);
+    try {
+      const r = await deleteMlDecisions(strategyId, { before, target });
+      setMsg(`판정 기록 ${r.deleted}건 삭제`);
+      setShowDelete(false);
+      await load();
+    } catch (e: any) { setMsg(e.response?.data?.error ?? e.message); }
+    finally { setBusy(false); }
+  };
+  const removeOne = async (id: string, label: string) => {
+    if (!confirm(`${label} 판정 기록을 삭제할까요?`)) return;
+    try { await deleteMlDecision(strategyId, id); await load(); }
+    catch (e: any) { setMsg(e.response?.data?.error ?? e.message); }
+  };
 
   const evaluateNow = async () => {
     setBusy(true); setMsg('');
@@ -86,8 +110,26 @@ export default function AiDecisions({ strategyId }: { strategyId: string }) {
             className="px-3 py-1.5 rounded-lg text-xs border border-border text-gray-400 hover:text-gray-200">
             CSV 내려받기
           </button>
+          <button onClick={() => setShowDelete(v => !v)}
+            className="px-3 py-1.5 rounded-lg text-xs border border-border text-gray-500 hover:text-down hover:border-down/30">
+            기록 삭제
+          </button>
         </div>
       </div>
+      {showDelete && (
+        <div className="flex flex-wrap items-center gap-2 text-xs bg-down/5 border border-down/20 rounded-lg px-3 py-2">
+          <span className="text-gray-400">{targetLabel} 판정 기록</span>
+          <input type="date" value={deleteBefore} onChange={e => setDeleteBefore(e.target.value)} className="input py-0.5 text-xs" />
+          <button onClick={() => removeMany(false)} disabled={busy || !deleteBefore}
+            className="px-2.5 py-1 rounded-md border border-down/30 text-down hover:bg-down/10 disabled:opacity-40">이 날짜 이전 삭제</button>
+          <button onClick={() => removeMany(true)} disabled={busy}
+            className="px-2.5 py-1 rounded-md border border-down/30 text-down hover:bg-down/10 disabled:opacity-40">전체 삭제</button>
+          <span className="text-gray-600 w-full">
+            위 '전체/가상 지갑/실제 거래' 선택이 삭제 범위에 적용됩니다. 한 건씩 지우려면 목록 맨 오른쪽 ✕를 누르세요.
+            지운 기록의 코인은 다음 신호 때 새로 판정합니다.
+          </span>
+        </div>
+      )}
 
       {/* 요약 */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
@@ -156,6 +198,7 @@ export default function AiDecisions({ strategyId }: { strategyId: string }) {
               <th className="pb-2 pr-3 font-medium" title="판정 시각·가격에 진입했다고 가정한 시뮬레이션 결과 (차단된 신호는 '막지 않았다면')">가정 결과</th>
               <th className="pb-2 pr-3 font-medium" title="통과 판정 직후 실제로 열린 포지션">실제 진입</th>
               <th className="pb-2 font-medium">AI</th>
+              <th className="pb-2" />
             </tr>
           </thead>
           <tbody>
@@ -198,6 +241,10 @@ export default function AiDecisions({ strategyId }: { strategyId: string }) {
                 </td>
                 <td className="py-1.5">
                   {r.correct === null ? <span className="text-gray-600">⏳</span> : r.correct ? <span className="text-up">✅ 맞음</span> : <span className="text-down">❌ 틀림</span>}
+                </td>
+                <td className="py-1.5 pl-2 text-right">
+                  <button onClick={() => removeOne(r.id, `${fmtDateTime(r.decidedAt)} ${r.symbol}`)} title="이 판정 기록 삭제"
+                    className="text-gray-600 hover:text-down">✕</button>
                 </td>
               </tr>
             ))}

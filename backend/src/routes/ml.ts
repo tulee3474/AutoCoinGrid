@@ -4,7 +4,7 @@ import prisma from '../lib/prisma';
 import { Prisma } from '@prisma/client';
 import { startTraining, getJob, strategyHash, MlFilterState, MlDataState, FEATURE_VER } from '../services/ml/trainer';
 import { FEATURE_NAMES } from '../services/ml/features';
-import { forgetModel } from '../services/ml/filter';
+import { forgetModel, forgetDecisions } from '../services/ml/filter';
 import { summarizeDecisions, evaluatePendingDecisions, findActualEntries } from '../services/ml/decisionEval';
 import { computeSkew } from '../services/ml/skew';
 
@@ -47,8 +47,8 @@ async function dataStatus(row: any) {
     backtest: g('backtest'),
     live: g('live'),
     liveTradesAvailable: liveTrades,
-    configChanged: !!d && d.configHash !== strategyHash({ conditions: row.conditions, trade: row.trade, side: row.side }),
-    featureChanged: !!d && d.featureVer !== FEATURE_VER,   // 서버 업데이트로 입력값이 바뀜 → 다음 학습 때 처음부터 수집
+    configChanged: !!d?.configHash && d.configHash !== strategyHash({ conditions: row.conditions, trade: row.trade, side: row.side }),
+    featureChanged: !!d?.configHash && d.featureVer !== FEATURE_VER,   // 서버 업데이트로 입력값이 바뀜 → 다음 학습 때 처음부터 수집
   };
 }
 
@@ -171,6 +171,56 @@ router.get('/:strategyId/decisions', requireAuth, async (req: AuthRequest, res: 
       actual: actual.get(r.id) ?? null,
     })),
   });
+});
+
+// 학습 중에는 데이터를 지우지 않음 (학습이 읽는 도중 지우면 결과가 어긋남)
+const trainingNow = (strategyId: string) => getJob(strategyId)?.status === 'running';
+
+// DELETE /api/ml/:strategyId/decisions?before=<ms>&target=paper|live — AI 판정 기록 삭제
+// before 없으면 전체, 있으면 그 시각 이전 판정만. 설정·코드가 잘못됐던 기간의 기록 정리용
+// (판정 기록은 통계·학습(AI 판정 기록도 학습)·입력값 점검에 쓰이므로 지우면 다음 계산부터 빠짐)
+router.delete('/:strategyId/decisions', requireAuth, async (req: AuthRequest, res: Response) => {
+  const row = await findStrategy(req);
+  if (!row) return res.status(404).json({ error: 'not found' });
+  if (trainingNow(row.id)) return res.status(409).json({ error: '학습 중에는 삭제할 수 없습니다 — 학습이 끝난 뒤 다시 시도하세요' });
+  const where: any = { strategyId: row.id };
+  if (req.query.target === 'paper' || req.query.target === 'live') where.target = req.query.target;
+  const before = Number(req.query.before);
+  if (Number.isFinite(before) && before > 0) where.decidedAt = { lt: new Date(before) };
+  const r = await prisma.mlDecision.deleteMany({ where });
+  forgetDecisions(row.id);
+  res.json({ deleted: r.count });
+});
+
+// DELETE /api/ml/:strategyId/decisions/:decisionId — 판정 기록 1건 삭제
+router.delete('/:strategyId/decisions/:decisionId', requireAuth, async (req: AuthRequest, res: Response) => {
+  const row = await findStrategy(req);
+  if (!row) return res.status(404).json({ error: 'not found' });
+  if (trainingNow(row.id)) return res.status(409).json({ error: '학습 중에는 삭제할 수 없습니다 — 학습이 끝난 뒤 다시 시도하세요' });
+  const r = await prisma.mlDecision.deleteMany({ where: { id: req.params.decisionId, strategyId: row.id } });
+  forgetDecisions(row.id);
+  res.json({ deleted: r.count });
+});
+
+// DELETE /api/ml/:strategyId/data — 저장된 학습 데이터 전체 삭제 (백테스트·실거래 표본 + 수집 상태)
+// 학습된 모델·판정 기록은 그대로. 다음 학습은 처음부터 다시 수집
+router.delete('/:strategyId/data', requireAuth, async (req: AuthRequest, res: Response) => {
+  const row = await findStrategy(req);
+  if (!row) return res.status(404).json({ error: 'not found' });
+  if (trainingNow(row.id)) return res.status(409).json({ error: '학습 중에는 삭제할 수 없습니다 — 학습이 끝난 뒤 다시 시도하세요' });
+  // 학습 설정(목표·옵션·자동 업데이트)은 유지하고 수집 진행 상태만 지움 → 다음 학습이 처음부터 수집.
+  // 자동 업데이트 주기는 지금부터 다시 셈 (지우자마자 자동 학습이 바로 돌지 않게)
+  const d = row.mlData as MlDataState | null;
+  const keep = d ? {
+    target: d.target, includeLive: d.includeLive, includeDecisions: d.includeDecisions, liveWeight: d.liveWeight,
+    searchMode: d.searchMode, autoUpdate: d.autoUpdate, autoEveryDays: d.autoEveryDays,
+    lastAuto: { at: Date.now(), ok: true, message: '학습 데이터 삭제됨 — 다음 학습 때 처음부터 수집' },
+  } : null;
+  const [r] = await prisma.$transaction([
+    prisma.mlSample.deleteMany({ where: { strategyId: row.id } }),
+    prisma.strategy.update({ where: { id: row.id }, data: { mlData: keep ? (keep as any) : Prisma.DbNull } }),
+  ]);
+  res.json({ deleted: r.count });
 });
 
 // POST /api/ml/:strategyId/decisions/evaluate — 평가 지금 실행 (보통은 1시간마다 자동)

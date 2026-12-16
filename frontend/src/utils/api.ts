@@ -516,3 +516,12 @@ export interface FundingWhatIfTrade {
 export const getFundingWhatIf = (strategyId: string, source: 'live' | 'paper', days: number) =>
   api.post('/backtest/funding-whatif', { strategyId, source, days }, { timeout: 600_000 })
     .then(r => r.data as { source: string; days: number; side: string; trades: FundingWhatIfTrade[]; symbolsFailed: number });
+
+// ── AI 필터 데이터 삭제 (설정·코드가 잘못됐던 기간의 기록 정리) ──
+export const deleteMlDecisions = (strategyId: string, opts: { before?: number; target?: 'all' | 'paper' | 'live' }) =>
+  api.delete(`/ml/${strategyId}/decisions`, { params: { before: opts.before, target: opts.target === 'all' ? undefined : opts.target } })
+    .then(r => r.data as { deleted: number });
+export const deleteMlDecision = (strategyId: string, decisionId: string) =>
+  api.delete(`/ml/${strategyId}/decisions/${decisionId}`).then(r => r.data as { deleted: number });
+export const deleteMlData = (strategyId: string) =>
+  api.delete(`/ml/${strategyId}/data`).then(r => r.data as { deleted: number });
