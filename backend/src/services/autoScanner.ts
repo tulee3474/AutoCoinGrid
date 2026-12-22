@@ -167,9 +167,19 @@ async function runScanCycle(userId: string, broadcast: (data: unknown) => void) 
               if (freshWallet.balance >= cost) {
                 let newAvgEntry = pos.avgEntryPrice > 0 ? pos.avgEntryPrice : pos.entryPrice;
                 let newTotalUsdt = pos.totalEntryUsdt > 0 ? pos.totalEntryUsdt : pos.entryAmountUsdt;
+                // 체결 이력에 그리드 체결 추가 (청산 후 펀딩비 계산용)
+                // (배포 전에 연 포지션은 이력이 비어 있음: 첫 그리드면 최초 진입을 채워 넣고, 이미 그리드가 있었으면
+                //  이력을 남기지 않아 청산 후 캔들 추정으로 계산되게 함)
+                let fills: { time: number; qty: number }[] | null = [...((Array.isArray(pos.fills) ? pos.fills : []) as { time: number; qty: number }[])];
+                if (fills.length === 0) {
+                  fills = currentGridsFilled === 0
+                    ? [{ time: pos.openedAt.getTime(), qty: pos.entryAmountUsdt * pos.leverage / pos.entryPrice }]
+                    : null;
+                }
 
                 for (let i = 0; i < gridsToFill; i++) {
                   const gp = gridPrices[currentGridsFilled + i];
+                  fills?.push({ time: Date.now(), qty: pos.entryAmountUsdt * pos.leverage / gp });
                   // 레벨마다 증거금은 같아도 체결가가 다르면 실제 매수 수량이 달라 단순 산술평균은
                   // 바이낸스 실제 평균단가와 어긋남 — 수량가중(조화평균) 방식으로 갱신
                   const updated = updateAvgEntryOnFill(newAvgEntry, newTotalUsdt, gp, pos.entryAmountUsdt);
@@ -205,7 +215,7 @@ async function runScanCycle(userId: string, broadcast: (data: unknown) => void) 
                     where: { id: pos.id },
                     data:  {
                       gridsFilled: newGridsFilled, avgEntryPrice: newAvgEntry, totalEntryUsdt: newTotalUsdt,
-                      takeProfitPrice: newTpPrice, stopLossPrice: newSlPrice
+                      takeProfitPrice: newTpPrice, stopLossPrice: newSlPrice, ...(fills ? { fills: fills as any } : {})
                     }
                   })
                 ]);

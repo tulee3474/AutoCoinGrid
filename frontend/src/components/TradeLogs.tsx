@@ -121,12 +121,22 @@ export default function TradeLogs() {
                     <td className="py-2 pr-3 text-gray-400 num whitespace-nowrap">${log.entryPrice.toPrecision(4)}</td>
                     <td className="py-2 pr-3 text-gray-400 num whitespace-nowrap">${log.exitPrice.toPrecision(4)}</td>
                     <td className="py-2 pr-3 whitespace-nowrap">
-                      <span className={`font-bold num ${log.pnlUsdt >= 0 ? 'text-up' : 'text-down'}`}>
-                        {log.pnlUsdt >= 0 ? '+' : ''}{log.pnlPct.toFixed(2)}%
-                      </span>
-                      <span className="text-gray-500 num ml-1">
-                        ({log.pnlUsdt >= 0 ? '+' : ''}${log.pnlUsdt.toFixed(2)})
-                      </span>
+                      {(() => {
+                        // 펀딩·수수료가 반영된 거래는 순손익, 아직이면 가격 손익
+                        const l = log as { pnlUsdt: number; fundingFee?: number; commission?: number; feesSynced?: boolean };
+                        const net = l.feesSynced ? l.pnlUsdt + (l.fundingFee ?? 0) + (l.commission ?? 0) : l.pnlUsdt;
+                        return (
+                          <>
+                            <span className={`font-bold num ${net >= 0 ? 'text-up' : 'text-down'}`}>
+                              {log.pnlUsdt >= 0 ? '+' : ''}{log.pnlPct.toFixed(2)}%
+                            </span>
+                            <span className="text-gray-500 num ml-1"
+                              title={l.feesSynced ? `가격 ${l.pnlUsdt.toFixed(2)} · 펀딩 ${(l.fundingFee ?? 0).toFixed(2)} · 수수료 ${(l.commission ?? 0).toFixed(2)}` : '펀딩·수수료 반영 대기 (가격 손익)'}>
+                              ({net >= 0 ? '+' : '-'}${Math.abs(net).toFixed(2)}{l.feesSynced ? '' : '*'})
+                            </span>
+                          </>
+                        );
+                      })()}
                     </td>
                     <td className="py-2 pr-3">
                       <span className={`text-[10px] px-1.5 py-0.5 rounded whitespace-nowrap ${exit.cls}`}>{exit.text}</span>

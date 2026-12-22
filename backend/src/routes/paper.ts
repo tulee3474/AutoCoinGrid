@@ -40,7 +40,13 @@ export function setPaperBroadcast(fn: (data: unknown) => void) {
 // ── 지갑 요약 ──────────────────────────────────────────────────
 router.get('/wallet', requireAuth, async (req: AuthRequest, res: Response) => {
   const wallet          = await getOrCreateWallet(req.userId!);
-  const totalRealizedPnl = wallet.tradeLogs.reduce((s, t) => s + t.pnlUsdt, 0);
+  // 실현 손익 = 순손익 (가격 손익 + 펀딩비 + 수수료) — 지갑 잔고에도 같은 금액이 반영됨 (services/paperCosts.ts)
+  const agg = await prisma.paperTradeLog.aggregate({ where: { walletId: wallet.id }, _sum: { pnlUsdt: true, fundingFee: true, commission: true } });
+  const grossPnlUsdt    = agg._sum.pnlUsdt ?? 0;
+  const totalFundingFee = agg._sum.fundingFee ?? 0;
+  const totalCommission = agg._sum.commission ?? 0;
+  const totalRealizedPnl = grossPnlUsdt + totalFundingFee + totalCommission;
+  const unsyncedTrades = await prisma.paperTradeLog.count({ where: { walletId: wallet.id, feesSynced: false } });
   const winRate          = groupedWinRate(wallet.tradeLogs);
 
   let unrealizedPnl = 0;
@@ -72,6 +78,7 @@ router.get('/wallet', requireAuth, async (req: AuthRequest, res: Response) => {
     openPositionsCount: wallet.openPositions.length,
     totalTradesCount:   wallet.tradeLogs.length,
     realizedPnlUsdt:    totalRealizedPnl,
+    grossPnlUsdt, totalFundingFee, totalCommission, unsyncedTrades,
     unrealizedPnlUsdt:  unrealizedPnl,
     totalEquity:        wallet.balance + marginLocked + unrealizedPnl,
     winRate

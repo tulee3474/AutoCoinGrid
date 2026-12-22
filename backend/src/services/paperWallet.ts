@@ -101,6 +101,8 @@ export async function openPaperPosition(
         totalEntryUsdt:  trade.entryAmountUsdt,
         gridsFilled:     0,
         gridPrices:      gridPrices as any,
+        // 체결 이력 — 청산 후 펀딩비 계산(보유 수량이 언제 늘었는지)에 사용 (services/paperCosts.ts)
+        fills:           [{ time: Date.now(), qty: trade.entryAmountUsdt * trade.leverage / entryPrice }] as any,
         takeProfitPrice,
         stopLossPrice,
         entryAmountUsdt: trade.entryAmountUsdt,
@@ -156,7 +158,8 @@ export async function closePaperPosition(
         totalEntryUsdt:  totalUsdt,
         gridsFilled:     pos.gridsFilled,
         leverage:        pos.leverage,
-        strategyName:    pos.strategyName
+        strategyName:    pos.strategyName,
+        fills:           (pos.fills ?? []) as any,   // 펀딩비·수수료는 백그라운드에서 계산해 반영 (paperCosts.ts)
       }
     }),
     prisma.paperPosition.delete({ where: { id: pos.id } })

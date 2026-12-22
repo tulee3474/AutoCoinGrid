@@ -197,7 +197,7 @@ export async function findActualEntries(
       if (p) out.set(r.id, { status: 'open', entryPrice: p.entryPrice, netPnlPct: null, exitReason: null });
     } else {
       const l = paperLogs.find(x => same(x) && within(x.entryTime, r.decidedAt));
-      if (l) { out.set(r.id, { status: 'closed', entryPrice: l.entryPrice, netPnlPct: l.pnlPct, exitReason: l.exitReason }); continue; }
+      if (l) { out.set(r.id, { status: 'closed', entryPrice: l.entryPrice, netPnlPct: liveNetPct(l), exitReason: l.exitReason }); continue; }
       const p = paperPos.find(x => same(x) && within(x.openedAt, r.decidedAt));
       if (p) out.set(r.id, { status: 'open', entryPrice: p.entryPrice, netPnlPct: null, exitReason: null });
     }

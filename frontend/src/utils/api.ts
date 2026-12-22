@@ -355,6 +355,10 @@ export interface PaperTradeLog {
   entryAmountUsdt: number;
   leverage: number;
   strategyName: string;
+  fundingFee?: number;
+  commission?: number;
+  feesSynced?: boolean;
+  feesEstimated?: boolean;
 }
 
 export interface PaginatedLogs<T> {

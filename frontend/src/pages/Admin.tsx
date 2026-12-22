@@ -25,7 +25,8 @@ interface UserDetail {
     entryAmountUsdt: number; strategyName: string; openedAt: string;
     markPrice: number | null; unrealizedPnlUsdt: number | null;
   }>;
-  liveRealizedPnl: number;
+  liveRealizedPnl: number;      // 순손익 (가격 + 펀딩 + 수수료), 전체 거래
+  liveCosts?: { gross: number; funding: number; commission: number };
   liveTrades: number;
   liveAccountBalance: {
     totalWalletBalance: number;
@@ -44,7 +45,8 @@ interface UserDetail {
       markPrice: number | null; unrealizedPnlUsdt: number | null;
     }>;
   } | null;
-  paperRealizedPnl: number;
+  paperRealizedPnl: number;     // 순손익 (가격 + 펀딩 + 수수료), 전체 거래
+  paperCosts?: { gross: number; funding: number; commission: number };
   paperTrades: number;
 }
 
@@ -91,9 +93,14 @@ function UserDetailPanel({ detail }: { detail: UserDetail }) {
                   </div>
                 )}
                 <div className="flex justify-between text-xs">
-                  <span className="text-gray-500">실현 손익</span>
+                  <span className="text-gray-500">실현 순손익</span>
                   <span className={cls(detail.liveRealizedPnl)}>{fmt(detail.liveRealizedPnl)}</span>
                 </div>
+                {detail.liveCosts && (
+                  <div className="text-[10px] text-gray-600 text-right">
+                    가격 {fmt(detail.liveCosts.gross)} · 펀딩 {fmt(detail.liveCosts.funding)} · 수수료 {fmt(detail.liveCosts.commission)}
+                  </div>
+                )}
                 {livePositions.length > 0 && (
                   <div className="flex justify-between text-xs">
                     <span className="text-gray-500">미실현 ({livePositions.length}개)</span>
@@ -120,9 +127,14 @@ function UserDetailPanel({ detail }: { detail: UserDetail }) {
                   </div>
                 )}
                 <div className="flex justify-between text-xs">
-                  <span className="text-gray-500">실현 손익</span>
+                  <span className="text-gray-500">실현 순손익</span>
                   <span className={cls(detail.paperRealizedPnl)}>{fmt(detail.paperRealizedPnl)}</span>
                 </div>
+                {detail.paperCosts && (
+                  <div className="text-[10px] text-gray-600 text-right">
+                    가격 {fmt(detail.paperCosts.gross)} · 펀딩 {fmt(detail.paperCosts.funding)} · 수수료 {fmt(detail.paperCosts.commission)}
+                  </div>
+                )}
                 {paperPositions.length > 0 && (
                   <div className="flex justify-between text-xs">
                     <span className="text-gray-500">미실현 ({paperPositions.length}개)</span>

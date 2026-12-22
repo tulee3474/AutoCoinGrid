@@ -15,7 +15,11 @@ interface WalletSummary {
   initialBalance: number;
   openPositionsCount: number;
   totalTradesCount: number;
-  realizedPnlUsdt: number;
+  realizedPnlUsdt: number;      // 순손익 (가격 + 펀딩 + 수수료)
+  grossPnlUsdt?: number;
+  totalFundingFee?: number;
+  totalCommission?: number;
+  unsyncedTrades?: number;      // 펀딩·수수료 계산 대기 중인 거래
   unrealizedPnlUsdt: number;
   totalEquity: number;
   winRate: number;
@@ -56,7 +60,14 @@ interface TradeLog {
   entryAmountUsdt: number;
   leverage: number;
   strategyName: string;
+  fundingFee?: number;
+  commission?: number;
+  feesSynced?: boolean;
+  feesEstimated?: boolean;      // 기능 도입 전 거래: 그리드 체결 시각을 캔들로 추정해 계산
 }
+
+const fmtSigned = (v: number) => `${v >= 0 ? '+' : '-'}$${Math.abs(v).toFixed(2)}`;
+const netOf = (l: TradeLog) => l.pnlUsdt + (l.fundingFee ?? 0) + (l.commission ?? 0);
 
 interface ScanLog {
   time: number;
@@ -374,9 +385,11 @@ export default function PaperTrading() {
             valueClass={wallet.unrealizedPnlUsdt >= 0 ? 'text-up' : 'text-down'}
           />
           <StatCard
-            label="실현 손익"
+            label="순손익 (실현)"
             value={`${wallet.realizedPnlUsdt >= 0 ? '+' : ''}$${wallet.realizedPnlUsdt.toFixed(2)}`}
-            sub={`총 ${wallet.totalTradesCount}건`}
+            sub={wallet.grossPnlUsdt !== undefined
+              ? `가격 ${fmtSigned(wallet.grossPnlUsdt)} · 펀딩 ${fmtSigned(wallet.totalFundingFee ?? 0)} · 수수료 ${fmtSigned(wallet.totalCommission ?? 0)}${(wallet.unsyncedTrades ?? 0) > 0 ? ` (계산 대기 ${wallet.unsyncedTrades}건)` : ''}`
+              : `총 ${wallet.totalTradesCount}건`}
             valueClass={wallet.realizedPnlUsdt >= 0 ? 'text-up' : 'text-down'}
           />
           <StatCard
@@ -538,10 +551,12 @@ export default function PaperTrading() {
                       </span>
                       <span className="text-gray-300 font-semibold w-12 flex-shrink-0">{log.symbol.replace('USDT', '')}</span>
                       <span className="text-gray-600 truncate w-16 flex-shrink-0" title={log.strategyName}>{log.strategyName}</span>
-                      <span className={`font-bold num flex-1 ${log.pnlUsdt >= 0 ? 'text-up' : 'text-down'}`}>
+                      <span className={`font-bold num flex-1 ${netOf(log) >= 0 ? 'text-up' : 'text-down'}`}>
                         {log.pnlUsdt >= 0 ? '+' : ''}{log.pnlPct.toFixed(2)}%
                         <span className="font-normal opacity-70">({log.pnlUsdt >= 0 ? '+' : ''}{(log.pnlPct / log.leverage).toFixed(2)}%)</span>
-                        <span className="text-gray-500 font-normal ml-1">(${log.pnlUsdt.toFixed(2)})</span>
+                        <span className="text-gray-500 font-normal ml-1" title={log.feesSynced ? '순손익 (펀딩·수수료 반영)' : '가격 손익 (펀딩·수수료 계산 대기)'}>
+                          ({fmtSigned(log.feesSynced ? netOf(log) : log.pnlUsdt)})
+                        </span>
                       </span>
                       <span className={`text-xs px-1.5 py-0.5 rounded flex-shrink-0 ${exit.cls}`}>
                         {exit.text}
@@ -551,6 +566,17 @@ export default function PaperTrading() {
                       <div className="px-2 pb-2 pt-0 text-gray-500 border-t border-border/40 mt-0 space-y-0.5">
                         <div>진입: <span className="text-gray-300 num">${log.entryPrice.toPrecision(4)}</span> @ <span className="text-gray-300">{fmtDt(log.entryTime)}</span></div>
                         <div>청산: <span className="text-gray-300 num">${log.exitPrice.toPrecision(4)}</span> @ <span className="text-gray-300">{fmtDt(log.exitTime)}</span></div>
+                        {log.feesSynced ? (
+                          <div>
+                            가격 손익 <span className="num text-gray-300">{fmtSigned(log.pnlUsdt)}</span>
+                            {' · '}펀딩피 <span className="num text-gray-300">{fmtSigned(log.fundingFee ?? 0)}</span>
+                            {' · '}수수료 <span className="num text-gray-300">{fmtSigned(log.commission ?? 0)}</span>
+                            {' · '}순손익 <span className={`num font-semibold ${netOf(log) >= 0 ? 'text-up' : 'text-down'}`}>{fmtSigned(netOf(log))}</span>
+                            {log.feesEstimated && <span className="text-gray-600"> (그리드 체결 시각 추정)</span>}
+                          </div>
+                        ) : (
+                          <div className="text-gray-600">펀딩피/수수료 계산 대기 중 (몇 분 안에 자동 반영)</div>
+                        )}
                       </div>
                     )}
                   </div>

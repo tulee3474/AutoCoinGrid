@@ -57,7 +57,7 @@ export default function StrategyComparison() {
   // 승률(winRate)은 0~1 소수, 나머지 세 지표는 이미 퍼센트 숫자라 스케일이 다름 —
   // "차이(%p)"를 일관되게 계산하려면 전부 퍼센트 숫자 스케일로 맞춰서 저장해야 함
   // 실거래: 양쪽 다 순손익(펀딩피·수수료 반영) 기준으로 비교.
-  // 가상거래: 가상 로그엔 비용 데이터가 없어 양쪽 다 가격 기준으로 비교 (사과 대 사과)
+  // 가상거래도 펀딩·수수료를 계산해 기록하므로 실거래와 같이 양쪽 다 순손익 기준 (계산 전 거래는 가격 손익)
   const btNet = backtest ? netStatsOf(backtest) : null;
   const useNet = !!actual?.liveExtra && !!btNet?.isNet;
   const bt = backtest && btNet ? (useNet ? btNet : backtest) : null;
@@ -181,7 +181,7 @@ export default function StrategyComparison() {
           {actual!.liveExtra && (
             <p className="text-xs text-gray-600 mt-1">
               양쪽 모두 펀딩피·수수료를 뺀 순손익 기준입니다 (증거금 대비).
-              실거래 건당 평균 비용 {fmtPct(actual!.liveExtra.avgCostPct)}
+              {type === 'live' ? '실거래' : '가상거래'} 건당 평균 비용 {fmtPct(actual!.liveExtra.avgCostPct)}
               {costSummary(backtest!) && <> · 백테스트 {costSummary(backtest!)}</>}.
               {actual!.liveExtra.unsyncedTrades > 0 && ` 펀딩피·수수료 미반영 거래 ${actual!.liveExtra.unsyncedTrades}건은 가격 손익으로만 집계됩니다.`}
             </p>

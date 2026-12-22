@@ -162,11 +162,21 @@ router.get('/users/:userId', requireAdmin, async (req: Request, res: Response) =
       return { ...p, markPrice, unrealizedPnlUsdt };
     });
 
-    // 실현 손익 합계 (보관된 거래 기록 기준)
-    const liveRealizedPnl  = user.liveTradeLogs.reduce((s, t) => s + t.pnlUsdt, 0);
-    const paperRealizedPnl = (user.paperWallet?.tradeLogs ?? []).reduce((s, t) => s + t.pnlUsdt, 0);
-    const liveTrades       = user.liveTradeLogs.length;
-    const paperTrades      = user.paperWallet?.tradeLogs.length ?? 0;
+    // 실현 손익 합계 = 순손익 (가격 손익 + 펀딩비 + 수수료), 전체 거래 기준
+    // (이전엔 위에서 불러온 최근 200건만 합산해 거래가 많으면 합계가 틀렸음)
+    const [liveAgg, paperAgg] = await Promise.all([
+      prisma.liveTradeLog.aggregate({ where: { userId }, _sum: { pnlUsdt: true, fundingFee: true, commission: true }, _count: true }),
+      user.paperWallet
+        ? prisma.paperTradeLog.aggregate({ where: { walletId: user.paperWallet.id }, _sum: { pnlUsdt: true, fundingFee: true, commission: true }, _count: true })
+        : Promise.resolve(null),
+    ]);
+    const netOf = (a: { _sum: { pnlUsdt: number | null; fundingFee: number | null; commission: number | null } } | null) =>
+      a ? (a._sum.pnlUsdt ?? 0) + (a._sum.fundingFee ?? 0) + (a._sum.commission ?? 0) : 0;
+    const liveRealizedPnl  = netOf(liveAgg);
+    const paperRealizedPnl = netOf(paperAgg);
+    const liveTrades       = liveAgg._count;
+    const paperTrades      = paperAgg?._count ?? 0;
+    const costs = (a: typeof liveAgg | null) => ({ gross: a?._sum.pnlUsdt ?? 0, funding: a?._sum.fundingFee ?? 0, commission: a?._sum.commission ?? 0 });
 
     // 실거래 총 자산은 Binance 실계좌 값이 정확함 (그리드 체결분까지 반영된 authoritative 값)
     const liveAccountBalance = (user.apiKey && user.apiSecret)
@@ -179,12 +189,14 @@ router.get('/users/:userId', requireAdmin, async (req: Request, res: Response) =
       hasApiKeys: !!(apiKey && apiSecret),
       livePositions,
       liveRealizedPnl,
+      liveCosts: costs(liveAgg),
       liveTrades,
       liveAccountBalance,
       paperWallet: user.paperWallet
         ? { ...user.paperWallet, openPositions: paperPositions, tradeLogs: undefined }
         : null,
       paperRealizedPnl,
+      paperCosts: costs(paperAgg),
       paperTrades,
     });
   } catch (e: any) {
