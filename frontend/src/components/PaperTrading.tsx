@@ -15,10 +15,11 @@ interface WalletSummary {
   initialBalance: number;
   openPositionsCount: number;
   totalTradesCount: number;
-  realizedPnlUsdt: number;      // 순손익 (가격 + 펀딩 + 수수료)
+  realizedPnlUsdt: number;      // 순손익 (가격 + 펀딩 + 수수료 + 체결 밀림)
   grossPnlUsdt?: number;
   totalFundingFee?: number;
   totalCommission?: number;
+  totalSlippage?: number;
   unsyncedTrades?: number;      // 펀딩·수수료 계산 대기 중인 거래
   unrealizedPnlUsdt: number;
   totalEquity: number;
@@ -62,13 +63,14 @@ interface TradeLog {
   strategyName: string;
   fundingFee?: number;
   commission?: number;
+  slippage?: number;            // 체결 밀림 비용 (도입 전 거래는 0)
   feesSynced?: boolean;
   correctedFrom?: { exitPrice: number; exitReason: string; pnlUsdt: number } | null;   // 허위 익절을 보정한 경우 원래 값
   feesEstimated?: boolean;      // 기능 도입 전 거래: 그리드 체결 시각을 캔들로 추정해 계산
 }
 
 const fmtSigned = (v: number) => `${v >= 0 ? '+' : '-'}$${Math.abs(v).toFixed(2)}`;
-const netOf = (l: TradeLog) => l.pnlUsdt + (l.fundingFee ?? 0) + (l.commission ?? 0);
+const netOf = (l: TradeLog) => l.pnlUsdt + (l.fundingFee ?? 0) + (l.commission ?? 0) + (l.slippage ?? 0);
 
 interface ScanLog {
   time: number;
@@ -389,7 +391,7 @@ export default function PaperTrading() {
             label="순손익 (실현)"
             value={`${wallet.realizedPnlUsdt >= 0 ? '+' : ''}$${wallet.realizedPnlUsdt.toFixed(2)}`}
             sub={wallet.grossPnlUsdt !== undefined
-              ? `가격 ${fmtSigned(wallet.grossPnlUsdt)} · 펀딩 ${fmtSigned(wallet.totalFundingFee ?? 0)} · 수수료 ${fmtSigned(wallet.totalCommission ?? 0)}${(wallet.unsyncedTrades ?? 0) > 0 ? ` (계산 대기 ${wallet.unsyncedTrades}건)` : ''}`
+              ? `가격 ${fmtSigned(wallet.grossPnlUsdt)} · 펀딩 ${fmtSigned(wallet.totalFundingFee ?? 0)} · 수수료 ${fmtSigned(wallet.totalCommission ?? 0)} · 밀림 ${fmtSigned(wallet.totalSlippage ?? 0)}${(wallet.unsyncedTrades ?? 0) > 0 ? ` (계산 대기 ${wallet.unsyncedTrades}건)` : ''}`
               : `총 ${wallet.totalTradesCount}건`}
             valueClass={wallet.realizedPnlUsdt >= 0 ? 'text-up' : 'text-down'}
           />
@@ -555,7 +557,7 @@ export default function PaperTrading() {
                       <span className={`font-bold num flex-1 ${netOf(log) >= 0 ? 'text-up' : 'text-down'}`}>
                         {log.pnlUsdt >= 0 ? '+' : ''}{log.pnlPct.toFixed(2)}%
                         <span className="font-normal opacity-70">({log.pnlUsdt >= 0 ? '+' : ''}{(log.pnlPct / log.leverage).toFixed(2)}%)</span>
-                        <span className="text-gray-500 font-normal ml-1" title={log.feesSynced ? '순손익 (펀딩·수수료 반영)' : '가격 손익 (펀딩·수수료 계산 대기)'}>
+                        <span className="text-gray-500 font-normal ml-1" title={log.feesSynced ? '순손익 (펀딩·수수료·체결 밀림 반영)' : '가격 손익 (비용 계산 대기)'}>
                           ({fmtSigned(log.feesSynced ? netOf(log) : log.pnlUsdt)})
                         </span>
                       </span>
@@ -572,13 +574,14 @@ export default function PaperTrading() {
                             가격 손익 <span className="num text-gray-300">{fmtSigned(log.pnlUsdt)}</span>
                             {' · '}펀딩피 <span className="num text-gray-300">{fmtSigned(log.fundingFee ?? 0)}</span>
                             {' · '}수수료 <span className="num text-gray-300">{fmtSigned(log.commission ?? 0)}</span>
+                            {!!log.slippage && <>{' · '}체결 밀림 <span className="num text-gray-300">{fmtSigned(log.slippage)}</span></>}
                             {' · '}순손익 <span className={`num font-semibold ${netOf(log) >= 0 ? 'text-up' : 'text-down'}`}>{fmtSigned(netOf(log))}</span>
                             {log.correctedFrom
                               ? <span className="text-warn"> (보정됨 — 원래 ${log.correctedFrom.exitPrice.toPrecision(4)} 익절로 잘못 기록)</span>
                               : log.feesEstimated && <span className="text-gray-600"> (그리드 체결 시각 추정)</span>}
                           </div>
                         ) : (
-                          <div className="text-gray-600">펀딩피/수수료 계산 대기 중 (몇 분 안에 자동 반영)</div>
+                          <div className="text-gray-600">펀딩피·수수료·체결 밀림 계산 대기 중 (몇 분 안에 자동 반영)</div>
                         )}
                       </div>
                     )}

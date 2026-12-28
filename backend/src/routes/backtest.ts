@@ -245,10 +245,10 @@ router.post('/funding-whatif', requireAuth, async (req: AuthRequest, res) => {
   } else {
     const wallet = await prisma.paperWallet.findUnique({ where: { userId: req.userId }, select: { id: true } });
     const logs = wallet ? await prisma.paperTradeLog.findMany({ where: { walletId: wallet.id, strategyName: strategy.name, side, entryTime: { gte: since } } }) : [];
-    // 가상 거래도 펀딩·수수료를 계산해 기록함 (아직 계산 전인 거래는 가격 손익)
+    // 가상 거래도 펀딩·수수료·체결 밀림을 계산해 기록함 (아직 계산 전인 거래는 가격 손익)
     trades = logs.map(l => ({
       symbol: l.symbol, entryTime: l.entryTime, exitTime: l.exitTime, exitReason: l.exitReason,
-      netUsdt: l.pnlUsdt + l.fundingFee + l.commission, netPct: liveNetPct(l), fundingUsdt: l.feesSynced ? l.fundingFee : null,
+      netUsdt: l.pnlUsdt + l.fundingFee + l.commission + l.slippage, netPct: liveNetPct(l), fundingUsdt: l.feesSynced ? l.fundingFee : null,
     }));
   }
 

@@ -14,8 +14,14 @@ const TAKER_FEE_RATE = 0.0005;
 //   · 신호를 보고 바로 넣는 시장가 주문: 0.08% (진입 113건)
 //   · 가격이 닿으면 발동되는 조건부 주문: 0.46~0.51% (익절 393건, 바이낸스 실현손익으로 교차 확인)
 // 손절은 계획가 기록이 없어 직접 못 재고 익절과 같다고 가정 — 급등 중 손절이라 실제로는 더 클 수 있음
-export const SLIPPAGE_MARKET = 0.001;    // 진입·그리드·시간 만료 청산
+export const SLIPPAGE_MARKET = 0.001;    // 진입·그리드·시간 만료·수동·신호 반전 청산
 export const SLIPPAGE_TRIGGER = 0.005;   // 익절·손절·RSI 과열 청산
+const MARKET_EXITS = new Set(['timeout', 'manual', 'signalReversal']);
+
+/** 체결 밀림 비용(음수) — 백테스트와 가상 지갑(paperCosts.ts)이 같은 식을 쓴다 */
+export function slippageCost(entryNotional: number, exitNotional: number, exitReason: string): number {
+  return -(SLIPPAGE_MARKET * entryNotional + (MARKET_EXITS.has(exitReason) ? SLIPPAGE_MARKET : SLIPPAGE_TRIGGER) * exitNotional);
+}
 
 // 시뮬레이션 내부용 — 펀딩피 계산에 필요한 체결 이력 (펀딩 시점의 보유 수량을 구하기 위함)
 interface SimFill { time: number; qty: number }
@@ -284,8 +290,7 @@ function applyCosts(
   const totalQty    = fills.reduce((a, f) => a + f.qty, 0);
   const entryNotional = trade.entryAmountUsdt * trade.leverage * fills.length;
   const commissionUsdt = -TAKER_FEE_RATE * (entryNotional + totalQty * t.exitPrice);
-  const exitSlip = t.exitReason === 'timeout' ? SLIPPAGE_MARKET : SLIPPAGE_TRIGGER;
-  const slippageUsdt = -(SLIPPAGE_MARKET * entryNotional + exitSlip * totalQty * t.exitPrice);
+  const slippageUsdt = slippageCost(entryNotional, totalQty * t.exitPrice, t.exitReason);
 
   // 펀딩: 진입 시각 이후 ~ 청산 시각까지의 정산분. 시점별 보유 수량 × 마크가격 × 펀딩비,
   // 숏은 펀딩비가 양수면 받고 음수면 냄 (롱은 반대) → income = rate × 명목가치 × dirSign

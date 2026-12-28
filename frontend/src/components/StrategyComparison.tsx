@@ -181,7 +181,7 @@ export default function StrategyComparison() {
           {actual!.liveExtra && (
             <p className="text-xs text-gray-600 mt-1">
               양쪽 모두 펀딩피·수수료를 뺀 순손익 기준입니다 (증거금 대비). 백테스트에는 체결 밀림 비용도 들어 있고,
-              {type === 'live' ? ' 실거래 손익에는 실제 체결가로 이미 반영돼 있습니다.' : ' 가상거래는 계산된 가격에 그대로 체결되므로 이 비용이 없어 그만큼 좋게 나옵니다.'}
+              {type === 'live' ? ' 실거래 손익에는 실제 체결가로 이미 반영돼 있습니다.' : ' 가상거래는 새로 청산되는 거래부터 같은 비용을 뺍니다. 그 전 거래에는 이 비용이 없어 그만큼 좋게 나옵니다.'}
               {type === 'live' ? '실거래' : '가상거래'} 건당 평균 비용 {fmtPct(actual!.liveExtra.avgCostPct)}
               {costSummary(backtest!) && <> · 백테스트 {costSummary(backtest!)}</>}.
               {actual!.liveExtra.unsyncedTrades > 0 && ` 펀딩피·수수료 미반영 거래 ${actual!.liveExtra.unsyncedTrades}건은 가격 손익으로만 집계됩니다.`}

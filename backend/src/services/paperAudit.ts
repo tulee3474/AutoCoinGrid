@@ -15,8 +15,11 @@ import { Kline, Side, TradeConfig, BacktestTrade } from '../types';
 const H = 3_600_000;
 const TOUCH_TOL = 0.004;   // 마크가격과 캔들(체결가)의 차이 허용 — 이만큼 가까우면 닿은 것으로 봄
 
-// 가상 지갑 기록에는 체결 밀림 비용이 없으므로 다시 계산한 순손익에서도 제외 (기록과 잔고가 어긋나지 않게)
-const paperNet = (t: BacktestTrade) => t.pnlUsdt + t.commissionUsdt + t.fundingUsdt;
+// 체결 밀림 비용 도입 전에 정산된 기록(slippage 0)은 다시 계산한 결과에도 넣지 않는다 — 과거 기록은 원래 기준 유지
+const hasSlip = (l: Pick<LogRow, 'feesSynced' | 'slippage'>) => !l.feesSynced || l.slippage !== 0;
+const simNet = (t: BacktestTrade, slip: boolean) => t.pnlUsdt + t.commissionUsdt + t.fundingUsdt + (slip ? t.slippageUsdt : 0);
+const recordedNet = (l: Pick<LogRow, 'pnlUsdt' | 'fundingFee' | 'commission' | 'slippage' | 'feesSynced'>) =>
+  l.pnlUsdt + (l.feesSynced ? l.fundingFee + l.commission + l.slippage : 0);
 
 export type AuditStatus =
   | 'fixable'     // 허위 익절 + 실제 결과 확정 → 보정 대상
@@ -41,7 +44,7 @@ interface LogRow {
   id: string; walletId: string; strategyName: string; symbol: string; side: string;
   entryTime: Date; exitTime: Date; entryPrice: number; avgEntryPrice: number; exitPrice: number;
   gridsFilled: number; leverage: number; entryAmountUsdt: number;
-  pnlUsdt: number; fundingFee: number; commission: number; feesSynced: boolean;
+  pnlUsdt: number; fundingFee: number; commission: number; slippage: number; feesSynced: boolean;
 }
 
 // 기록된 평균단가가 나오는 그리드 간격(%)을 역산 → 마지막으로 체결된 그리드 가격까지 계산
@@ -117,7 +120,7 @@ export async function runAudit(): Promise<AuditReport> {
         const item: AuditItem = {
           id: l.id, email: o?.email ?? '?', walletId: l.walletId, strategyName: l.strategyName, symbol, side,
           entryTime: l.entryTime.getTime(), exitTime: l.exitTime.getTime(), exitPrice: l.exitPrice,
-          netUsdt: l.pnlUsdt + (l.feesSynced ? l.fundingFee + l.commission : 0), status: 'uncertain',
+          netUsdt: recordedNet(l), status: 'uncertain',
         };
         report.items.push(item);
         const cfg = trades.get(`${o?.userId}|${l.strategyName}`);
@@ -130,7 +133,7 @@ export async function runAudit(): Promise<AuditReport> {
         if (!sim || sim.fundingMissing) { item.note = '다시 계산할 데이터 부족'; continue; }
         if (sim.exitReason === 'timeout' && sim.exitTime >= klines[klines.length - 1].openTime) { item.status = 'open'; item.note = '다시 계산하면 아직 보유 중'; continue; }
         item.status = 'fixable';
-        item.fix = { exitTime: sim.exitTime, exitPrice: sim.exitPrice, exitReason: sim.exitReason, netUsdt: paperNet(sim), sim };
+        item.fix = { exitTime: sim.exitTime, exitPrice: sim.exitPrice, exitReason: sim.exitReason, netUsdt: simNet(sim, hasSlip(l)), sim };
       }
     } catch (e: any) {
       report.skipped += list.length;
@@ -153,19 +156,19 @@ export async function applyAudit(reportAt: number): Promise<{ fixed: number; ski
     const ok = await prisma.$transaction(async tx => {
       const l = await tx.paperTradeLog.findUnique({ where: { id: it.id } });
       if (!l || l.correctedFrom !== null || l.exitPrice !== it.exitPrice) return false;
-      const oldNet = l.pnlUsdt + (l.feesSynced ? l.fundingFee + l.commission : 0);
-      const { exitTime, exitPrice, exitReason, pnlPct, pnlUsdt, gridsFilled, avgEntryPrice, totalEntryUsdt, fundingFee, commission, feesSynced, feesEstimated } = l;
+      const slip = hasSlip(l), delta = simNet(s, slip) - recordedNet(l);
+      const { exitTime, exitPrice, exitReason, pnlPct, pnlUsdt, gridsFilled, avgEntryPrice, totalEntryUsdt, fundingFee, commission, slippage, feesSynced, feesEstimated } = l;
       await tx.paperTradeLog.update({
         where: { id: l.id },
         data: {
           exitTime: new Date(s.exitTime), exitPrice: s.exitPrice, exitReason: s.exitReason, pnlPct: s.pnlPct, pnlUsdt: s.pnlUsdt,
           gridsFilled: s.gridsFilled, avgEntryPrice: s.avgEntryPrice, totalEntryUsdt: l.entryAmountUsdt * (1 + s.gridsFilled),
-          fundingFee: s.fundingUsdt, commission: s.commissionUsdt, feesSynced: true, feesEstimated: true,
-          correctedFrom: { exitTime: exitTime.toISOString(), exitPrice, exitReason, pnlPct, pnlUsdt, gridsFilled, avgEntryPrice, totalEntryUsdt, fundingFee, commission, feesSynced, feesEstimated },
+          fundingFee: s.fundingUsdt, commission: s.commissionUsdt, slippage: slip ? s.slippageUsdt : 0, feesSynced: true, feesEstimated: true,
+          correctedFrom: { exitTime: exitTime.toISOString(), exitPrice, exitReason, pnlPct, pnlUsdt, gridsFilled, avgEntryPrice, totalEntryUsdt, fundingFee, commission, slippage, feesSynced, feesEstimated },
         },
       });
-      await tx.paperWallet.update({ where: { id: l.walletId }, data: { balance: { increment: paperNet(s) - oldNet } } });
-      deltaUsdt += paperNet(s) - oldNet;
+      await tx.paperWallet.update({ where: { id: l.walletId }, data: { balance: { increment: delta } } });
+      deltaUsdt += delta;
       return true;
     });
     if (ok) fixed++; else skipped++;

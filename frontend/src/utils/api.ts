@@ -376,6 +376,7 @@ export interface PaperTradeLog {
   strategyName: string;
   fundingFee?: number;
   commission?: number;
+  slippage?: number;   // 체결 밀림 비용 (음수, 도입 전 거래는 0)
   feesSynced?: boolean;
   feesEstimated?: boolean;
 }

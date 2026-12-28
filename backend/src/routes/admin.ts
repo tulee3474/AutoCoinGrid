@@ -167,16 +167,18 @@ router.get('/users/:userId', requireAdmin, async (req: Request, res: Response) =
     const [liveAgg, paperAgg] = await Promise.all([
       prisma.liveTradeLog.aggregate({ where: { userId }, _sum: { pnlUsdt: true, fundingFee: true, commission: true }, _count: true }),
       user.paperWallet
-        ? prisma.paperTradeLog.aggregate({ where: { walletId: user.paperWallet.id }, _sum: { pnlUsdt: true, fundingFee: true, commission: true }, _count: true })
+        ? prisma.paperTradeLog.aggregate({ where: { walletId: user.paperWallet.id }, _sum: { pnlUsdt: true, fundingFee: true, commission: true, slippage: true }, _count: true })
         : Promise.resolve(null),
     ]);
-    const netOf = (a: { _sum: { pnlUsdt: number | null; fundingFee: number | null; commission: number | null } } | null) =>
-      a ? (a._sum.pnlUsdt ?? 0) + (a._sum.fundingFee ?? 0) + (a._sum.commission ?? 0) : 0;
+    // slippage(체결 밀림)는 가상 거래에만 있음 — 실거래는 실제 체결가에 이미 반영
+    type Agg = { _sum: { pnlUsdt: number | null; fundingFee: number | null; commission: number | null; slippage?: number | null } } | null;
+    const netOf = (a: Agg) =>
+      a ? (a._sum.pnlUsdt ?? 0) + (a._sum.fundingFee ?? 0) + (a._sum.commission ?? 0) + (a._sum.slippage ?? 0) : 0;
     const liveRealizedPnl  = netOf(liveAgg);
     const paperRealizedPnl = netOf(paperAgg);
     const liveTrades       = liveAgg._count;
     const paperTrades      = paperAgg?._count ?? 0;
-    const costs = (a: typeof liveAgg | null) => ({ gross: a?._sum.pnlUsdt ?? 0, funding: a?._sum.fundingFee ?? 0, commission: a?._sum.commission ?? 0 });
+    const costs = (a: Agg) => ({ gross: a?._sum.pnlUsdt ?? 0, funding: a?._sum.fundingFee ?? 0, commission: a?._sum.commission ?? 0, slippage: a?._sum.slippage ?? 0 });
 
     // 실거래 총 자산은 Binance 실계좌 값이 정확함 (그리드 체결분까지 반영된 authoritative 값)
     const liveAccountBalance = (user.apiKey && user.apiSecret)

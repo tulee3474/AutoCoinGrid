@@ -2,11 +2,14 @@ import prisma from '../lib/prisma';
 import { binance, FundingRateRow } from './binance';
 import { Kline, Side } from '../types';
 import { dirSign } from './gridUtils';
+import { slippageCost } from './backtest';
 
-// ── 가상 거래 펀딩비·수수료 ─────────────────────────────────────
+// ── 가상 거래 펀딩비·수수료·체결 밀림 ─────────────────────────────────────
 // 가상 지갑은 체결이 실제로 없으므로, 청산된 거래마다 실거래와 같은 기준으로 비용을 계산해 기록하고 지갑 잔고에 반영:
 //   수수료 = 시장가(테이커) 0.05% × (진입·그리드 체결 금액 + 청산 금액)
 //   펀딩비 = 보유 중 정산 시각마다 펀딩비율 × 그 시점 보유 수량 × 마크가격 (숏은 펀딩비가 양수면 받음, 음수면 냄)
+//   체결 밀림 = 시장가 0.1%, 익절·손절처럼 가격이 닿아 발동되는 주문 0.5% (실거래 측정값, 백테스트와 같은 식)
+//              도입 전에 이미 정산된 거래(feesSynced)는 다시 계산하지 않으므로 0으로 남음
 // 체결 이력(fills)이 있으면 그대로 쓰고, 도입 전 기록은 그리드 체결 시각을 1시간 캔들로 추정(feesEstimated)
 // 백그라운드에서 코인 단위로 처리: 펀딩비 이력·캔들을 코인당 한 번만 받아 그 코인의 미처리 거래를 한꺼번에 계산
 
@@ -18,7 +21,7 @@ export interface Fill { time: number; qty: number }
 interface LogRow {
   id: string; walletId: string; symbol: string; side: string;
   entryTime: Date; exitTime: Date; entryPrice: number; avgEntryPrice: number; exitPrice: number;
-  entryAmountUsdt: number; totalEntryUsdt: number; gridsFilled: number; leverage: number; fills: unknown;
+  entryAmountUsdt: number; totalEntryUsdt: number; gridsFilled: number; leverage: number; fills: unknown; exitReason: string;
 }
 
 // 도입 전 기록: 그리드 가격을 평균단가로 역산 (진입가에서 등간격이라고 가정, 레벨마다 같은 금액 체결 → 평균단가 = 조화평균)
@@ -67,6 +70,7 @@ export function computeCosts(log: LogRow, funding: FundingRateRow[], k1h: Kline[
   const totalQty = fills.reduce((a, f) => a + f.qty, 0);
   const entryNotional = fills.reduce((a, f) => a + f.qty * f.price, 0);
   const commission = -TAKER_FEE_RATE * (entryNotional + totalQty * log.exitPrice);
+  const slippage = slippageCost(entryNotional, totalQty * log.exitPrice, log.exitReason);
   const t0 = log.entryTime.getTime(), t1 = log.exitTime.getTime();
   let fundingFee = 0;
   for (const r of funding) {
@@ -75,13 +79,13 @@ export function computeCosts(log: LogRow, funding: FundingRateRow[], k1h: Kline[
     const price = r.markPrice ?? log.avgEntryPrice ?? log.entryPrice;
     fundingFee += r.fundingRate * qty * price * dirSign(side);
   }
-  return { fundingFee, commission, estimated };
+  return { fundingFee, commission, slippage, estimated };
 }
 
 // ── 백그라운드 처리 ──────────────────────────────────────────
 const LOG_SELECT = {
   id: true, walletId: true, symbol: true, side: true, entryTime: true, exitTime: true, entryPrice: true, avgEntryPrice: true,
-  exitPrice: true, entryAmountUsdt: true, totalEntryUsdt: true, gridsFilled: true, leverage: true, fills: true,
+  exitPrice: true, entryAmountUsdt: true, totalEntryUsdt: true, gridsFilled: true, leverage: true, fills: true, exitReason: true,
 } as const;
 const SYMBOLS_PER_RUN = 10;
 let running = false;
@@ -113,10 +117,10 @@ export async function syncPaperFees(): Promise<{ symbols: number; logs: number }
         await prisma.$transaction([
           prisma.paperTradeLog.update({
             where: { id: log.id },
-            data: { fundingFee: c.fundingFee, commission: c.commission, feesSynced: true, feesEstimated: c.estimated },
+            data: { fundingFee: c.fundingFee, commission: c.commission, slippage: c.slippage, feesSynced: true, feesEstimated: c.estimated },
           }),
-          // 지갑 잔고에도 반영 (펀딩비·수수료는 대부분 음수 = 차감)
-          prisma.paperWallet.update({ where: { id: log.walletId }, data: { balance: { increment: c.fundingFee + c.commission } } }),
+          // 지갑 잔고에도 같은 금액 반영 (대부분 음수 = 차감)
+          prisma.paperWallet.update({ where: { id: log.walletId }, data: { balance: { increment: c.fundingFee + c.commission + c.slippage } } }),
         ]);
         done++;
       }
@@ -129,7 +133,7 @@ export async function syncPaperFees(): Promise<{ symbols: number; logs: number }
 
 export function startPaperFeeSync() {
   const tick = () => syncPaperFees()
-    .then(r => { if (r.logs > 0) console.log(`[paper-fees] 가상 거래 펀딩비·수수료 반영: 코인 ${r.symbols}개, 거래 ${r.logs}건`); })
+    .then(r => { if (r.logs > 0) console.log(`[paper-fees] 가상 거래 펀딩비·수수료·체결 밀림 반영: 코인 ${r.symbols}개, 거래 ${r.logs}건`); })
     .catch(e => console.error('[paper-fees] 실패', e?.message ?? e));
   setTimeout(tick, 3 * 60_000);    // 서버 시작 직후 스캐너 복구와 겹치지 않게
   setInterval(tick, 2 * 60_000);

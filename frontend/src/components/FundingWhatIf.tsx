@@ -56,7 +56,7 @@ export default function FundingWhatIf({ strategyId, limit }: { strategyId: strin
       </div>
       <p className="text-gray-600">
         이 전략의 과거 거래마다 진입 시각의 펀딩비를 바이낸스 이력으로 다시 계산해, 지금 입력한 상한이었다면 걸러졌을 거래를 보여줍니다.
-        {source === 'paper' && ' 가상 지갑 거래도 펀딩·수수료를 과거 펀딩비 이력으로 계산해 반영한 순손익입니다 (아직 계산 전인 거래는 가격 손익).'}
+        {source === 'paper' && ' 가상 지갑 거래도 펀딩·수수료를 계산해 반영한 순손익입니다 (아직 계산 전인 거래는 가격 손익). 체결 밀림 비용은 이 기능이 생긴 뒤 청산된 거래에만 들어 있습니다.'}
       </p>
       {error && <p className="text-down">{error}</p>}
 

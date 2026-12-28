@@ -110,7 +110,7 @@ router.get('/:id/comparison', requireAuth, async (req: AuthRequest, res: Respons
   const type = (req.query.type as string) === 'paper' ? 'paper' : 'live';
 
   // 실거래·가상 모두 순손익(펀딩피·수수료 반영) 기준 — 가상 거래도 펀딩·수수료를 계산해 기록함 (services/paperCosts.ts)
-  type CostLog = { pnlPct: number; pnlUsdt: number; entryAmountUsdt: number; fundingFee: number; commission: number; feesSynced: boolean };
+  type CostLog = { pnlPct: number; pnlUsdt: number; entryAmountUsdt: number; fundingFee: number; commission: number; slippage?: number; feesSynced: boolean };
   let logs: CostLog[];
   if (type === 'live') {
     logs = await prisma.liveTradeLog.findMany({
@@ -122,16 +122,16 @@ router.get('/:id/comparison', requireAuth, async (req: AuthRequest, res: Respons
     logs = wallet
       ? await prisma.paperTradeLog.findMany({
           where:  { walletId: wallet.id, strategyName: strategy.name },
-          select: { pnlPct: true, pnlUsdt: true, entryAmountUsdt: true, fundingFee: true, commission: true, feesSynced: true }
+          select: { pnlPct: true, pnlUsdt: true, entryAmountUsdt: true, fundingFee: true, commission: true, slippage: true, feesSynced: true }
         })
       : [];
   }
-  const actualUsd = computeUsdStats(logs.map(l => ({ netUsdt: l.pnlUsdt + l.fundingFee + l.commission, baseUsdt: l.entryAmountUsdt })));
+  const actualUsd = computeUsdStats(logs.map(l => ({ netUsdt: l.pnlUsdt + l.fundingFee + l.commission + (l.slippage ?? 0), baseUsdt: l.entryAmountUsdt })));
   // 순손익 % = 가격 손익 % + (펀딩피+수수료)/투입 증거금. 그리드 추가진입 시 증거금이 entryAmountUsdt보다
   // 커서 pnlUsdt/pnlPct로 실제 기준 증거금을 역산 — pnlPct가 0이면 1차 진입액 사용
   const costPcts = logs.map(l => {
     const basis = Math.abs(l.pnlPct) > 1e-9 ? l.pnlUsdt * 100 / l.pnlPct : l.entryAmountUsdt;
-    return basis > 0 ? (l.fundingFee + l.commission) / basis * 100 : 0;
+    return basis > 0 ? (l.fundingFee + l.commission + (l.slippage ?? 0)) / basis * 100 : 0;
   });
   const pnlPcts = logs.map((l, i) => l.pnlPct + costPcts[i]);
   // 가격 기준(펀딩피·수수료 제외) 통계와 비용 정보 — 순손익 EV와 나란히 참고용 (이름은 하위 호환으로 liveExtra 유지)

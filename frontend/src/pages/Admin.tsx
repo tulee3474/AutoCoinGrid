@@ -46,8 +46,8 @@ interface UserDetail {
       markPrice: number | null; unrealizedPnlUsdt: number | null;
     }>;
   } | null;
-  paperRealizedPnl: number;     // 순손익 (가격 + 펀딩 + 수수료), 전체 거래
-  paperCosts?: { gross: number; funding: number; commission: number };
+  paperRealizedPnl: number;     // 순손익 (가격 + 펀딩 + 수수료 + 체결 밀림), 전체 거래
+  paperCosts?: { gross: number; funding: number; commission: number; slippage?: number };
   paperTrades: number;
 }
 
@@ -133,7 +133,7 @@ function UserDetailPanel({ detail }: { detail: UserDetail }) {
                 </div>
                 {detail.paperCosts && (
                   <div className="text-[10px] text-gray-600 text-right">
-                    가격 {fmt(detail.paperCosts.gross)} · 펀딩 {fmt(detail.paperCosts.funding)} · 수수료 {fmt(detail.paperCosts.commission)}
+                    가격 {fmt(detail.paperCosts.gross)} · 펀딩 {fmt(detail.paperCosts.funding)} · 수수료 {fmt(detail.paperCosts.commission)} · 밀림 {fmt(detail.paperCosts.slippage ?? 0)}
                   </div>
                 )}
                 {paperPositions.length > 0 && (
