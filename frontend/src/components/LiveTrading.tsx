@@ -410,6 +410,7 @@ export default function LiveTrading() {
                     24h +{s.conditions.priceChange24h.min}% 이상 ·{' '}
                     {pullbackLabel(s.conditions, s.side) && <>{pullbackLabel(s.conditions, s.side)} ·{' '}</>}
                     레버리지 {s.trade.leverage}x · 진입 ${s.trade.entryAmountUsdt}
+                    {s.trade.maxOpenPositions ? <> · 최대 {s.trade.maxOpenPositions}개</> : null}
                   </div>
                 </div>
                 <div className="flex items-center gap-2 flex-shrink-0">

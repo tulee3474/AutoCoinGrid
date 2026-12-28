@@ -7,7 +7,9 @@ export const FEATURE_VER = crypto.createHash('sha1').update(FEATURE_NAMES.join('
 
 // 전략 설정(진입 조건·매매 설정·방향) 해시 — 바뀌면 백테스트 결과(라벨)가 달라지므로 다른 데이터로 취급
 export function strategyHash(s: { conditions: unknown; trade: unknown; side: string }): string {
-  return crypto.createHash('sha1').update(JSON.stringify([s.conditions, s.trade, s.side])).digest('hex').slice(0, 16);
+  // 동시 보유 개수 제한은 코인별 거래 결과를 바꾸지 않음 → 바꿔도 학습 데이터를 다시 모으지 않도록 제외
+  const { maxOpenPositions: _ignored, ...trade } = (s.trade ?? {}) as Record<string, unknown>;
+  return crypto.createHash('sha1').update(JSON.stringify([s.conditions, trade, s.side])).digest('hex').slice(0, 16);
 }
 
 // 백테스트 규칙 버전 — 바뀌면 옛 규칙으로 만든 학습 표본은 다음 학습 때 다시 수집하고, AI 판정도 다시 채점

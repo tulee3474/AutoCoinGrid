@@ -2,6 +2,7 @@ import { TradeConfig, Side } from '../types';
 import prisma from '../lib/prisma';
 import { calcPdfStopLoss, calcPdfGridPrices, calcTakeProfitPrice, calcSimpleStopLoss, capSlWithLiquidation, truncateGridsToSafeZone, resolveReEntryCooldownHours, dirSign } from './gridUtils';
 import { estimateLiquidationPrice } from './binance';
+import { withEntrySlot } from './entrySlots';
 
 export async function getOrCreateWallet(userId: string) {
   return prisma.paperWallet.upsert({
@@ -32,7 +33,15 @@ export async function isPaperEntryEligible(userId: string, symbol: string, trade
   return true;
 }
 
-export async function openPaperPosition(
+// 동시 보유 제한·처리 중 중복 방지를 거쳐 진입
+export function openPaperPosition(
+  userId: string, symbol: string, entryPrice: number, trade: TradeConfig, strategyName: string, side: Side = 'SHORT'
+) {
+  return withEntrySlot('paper', userId, strategyName, trade, symbol, side,
+    () => openPaperPositionInner(userId, symbol, entryPrice, trade, strategyName, side));
+}
+
+async function openPaperPositionInner(
   userId: string,
   symbol: string,
   entryPrice: number,

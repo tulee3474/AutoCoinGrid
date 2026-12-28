@@ -215,6 +215,7 @@ function UserDetailPanel({ detail }: { detail: UserDetail }) {
                           <div><span className="text-gray-600">익절 </span><span className="text-gray-300">-{t?.takeProfitPct}% 하락시</span></div>
                           <div><span className="text-gray-600">최대 보유 </span><span className="text-gray-300">{t?.maxDurationHours != null ? `${t.maxDurationHours}시간` : '제한 없음'}</span></div>
                           <div><span className="text-gray-600">RSI 반전 청산 </span><span className="text-gray-300">{t?.rsiExitThreshold != null ? `RSI ${t.rsiExitThreshold} 미만` : '비활성'}</span></div>
+                          <div><span className="text-gray-600">동시 보유 최대 </span><span className="text-gray-300">{t?.maxOpenPositions ? `${t.maxOpenPositions}개` : '제한 없음'}</span></div>
                           <div><span className="text-gray-600">재진입 쿨다운(익절) </span><span className="text-gray-300">{(t?.reEntryCooldownWinHours ?? t?.reEntryCooldownHours) != null ? `${t?.reEntryCooldownWinHours ?? t?.reEntryCooldownHours}시간` : '비활성'}</span></div>
                           <div><span className="text-gray-600">재진입 쿨다운(손절) </span><span className="text-gray-300">{t?.blockLossSymbols ? '영구 금지' : (t?.reEntryCooldownLossHours ?? t?.reEntryCooldownHours) != null ? `${t?.reEntryCooldownLossHours ?? t?.reEntryCooldownHours}시간` : '비활성'}</span></div>
                           <div><span className="text-gray-600">그리드 RSI 과열 포기 </span><span className="text-gray-300">{t?.gridRsiSkipThreshold != null ? `RSI ${t.gridRsiSkipThreshold} 이상` : '비활성'}</span></div>
@@ -588,6 +589,19 @@ function PresetForm({
               </F>
             </>
           )}
+          <F label="동시 보유 최대 개수">
+            <div className="flex items-center gap-1">
+              <input type="checkbox" checked={t.maxOpenPositions != null}
+                onChange={e => st({ maxOpenPositions: e.target.checked ? 10 : undefined })}
+                className="w-4 h-4 accent-accent flex-shrink-0" />
+              {t.maxOpenPositions != null && (
+                <input type="number" min={1} value={t.maxOpenPositions}
+                  onChange={e => st({ maxOpenPositions: +e.target.value })}
+                  className="w-full bg-surface border border-border rounded px-2 py-1 text-xs text-gray-200 focus:outline-none focus:border-accent" />
+              )}
+              <span className="text-xs text-gray-500 flex-shrink-0">{t.maxOpenPositions != null ? '개까지' : '제한 없음'}</span>
+            </div>
+          </F>
           <F label="손실 코인 영구 재진입 금지">
             <div className="flex items-center gap-2 mt-1">
               <input type="checkbox" checked={t.blockLossSymbols ?? false}

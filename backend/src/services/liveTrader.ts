@@ -2,6 +2,7 @@ import { BinanceService, binance } from './binance';
 import { scanMarket } from './scanner';
 import { checkMlFilter } from './ml/filter';
 import { checkFundingNow, shouldLogFundingBlock, fmtFundingCost } from './fundingFilter';
+import { slotsFull, shouldLogSlotsFull, withEntrySlot } from './entrySlots';
 import { computeIndicators } from './indicator';
 import { StrategyConfig, StrategyConditions, TradeConfig, Side } from '../types';
 import prisma from '../lib/prisma';
@@ -414,7 +415,15 @@ export async function isLiveEntryEligible(userId: string, symbol: string, trade:
   return true;
 }
 
-export async function openLivePosition(
+// 동시 보유 제한·처리 중 중복 방지를 거쳐 진입 (주문은 openLivePositionInner)
+export function openLivePosition(
+  userId: string, symbol: string, entryPrice: number, strategyName: string, trade: TradeConfig, side: Side, broadcast: (data: unknown) => void
+) {
+  return withEntrySlot('live', userId, strategyName, trade, symbol, side,
+    () => openLivePositionInner(userId, symbol, entryPrice, strategyName, trade, side, broadcast));
+}
+
+async function openLivePositionInner(
   userId: string,
   symbol: string,
   entryPrice: number,
@@ -1231,6 +1240,14 @@ async function runLiveScanCycle(userId: string, broadcast: (data: unknown) => vo
       const fullSignals = signals.filter(s => s.signalScore >= 100);
       addLog(userId, `전략 "${strategy.name}"(${strategy.side}): 후보 ${signals.length}개, 충족 ${fullSignals.length}개`);
       for (const signal of fullSignals) {
+        // 동시 보유 최대 개수 (전략에 설정했을 때만) — 자리가 없으면 남은 신호는 이번 스캔에서 건너뜀
+        const full = await slotsFull('live', userId, strategy.name, strategy.trade);
+        if (full) {
+          if (shouldLogSlotsFull('live', userId, strategy.name)) {
+            addLog(userId, `✋ [동시 보유 제한] "${strategy.name}" ${full.open}/${full.max}개 보유 중 — 자리가 날 때까지 신규 진입 안 함`, 'info');
+          }
+          break;
+        }
         // AI 진입 필터 (전략에 켜져 있을 때만) — 판정 실패 시 필터 없이 원래 전략대로 진입
         // 펀딩 비용 필터 (전략에 설정했을 때만) — 하루 펀딩 비용이 상한보다 크면 진입 안 함. 조회 실패 시 막지 않음
         const fc = await checkFundingNow(strategy.conditions, strategy.side, signal.symbol);

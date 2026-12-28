@@ -3,7 +3,7 @@ import FundingWhatIf from './FundingWhatIf';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { useStore } from '../store';
 import { createStrategy, updateStrategy, getStrategies, deleteStrategy, toggleStrategy, validateStrategy, runBacktest, getPresets, AdminPreset } from '../utils/api';
-import { ValidationResult, BacktestResult, StrategyConditions, TradeConfig, Side, mirrorConditionsForSide, mirrorTradeForSide, DEFAULT_CANDIDATE_TOP_PCT, FULL_CANDIDATE_TOP_PCT, OPTIONAL_CONDITIONS_OFF, pullbackLabel } from '../types';
+import { ValidationResult, BacktestResult, StrategyConditions, TradeConfig, Side, mirrorConditionsForSide, mirrorTradeForSide, DEFAULT_CANDIDATE_TOP_PCT, FULL_CANDIDATE_TOP_PCT, OPTIONAL_CONDITIONS_OFF, OPTIONAL_TRADE_OFF, pullbackLabel } from '../types';
 import { fmtDate } from '../utils/datetime';
 import { netStatsOf, costSummary } from '../utils/netPnl';
 import MoneyEv, { headlineEv } from './MoneyEv';
@@ -462,7 +462,7 @@ export default function Strategy() {
           setStrategyName(target.name);
           // 저장된 전략에 필드가 없으면(기존 전략) 현재 draft의 기본값이 새어 들어오지 않도록 100으로 고정
           setDraftConditions({ ...OPTIONAL_CONDITIONS_OFF, candidateTopPct: FULL_CANDIDATE_TOP_PCT, ...target.conditions });
-          setDraftTrade(target.trade);
+          setDraftTrade({ ...OPTIONAL_TRADE_OFF, ...target.trade });
           setDraftSide(target.side ?? 'SHORT');
           defaultApplied = true; // 기본값 덮어쓰기 방지
         }
@@ -474,7 +474,7 @@ export default function Strategy() {
       if (!defaultApplied && def) {
         defaultApplied = true;
         setDraftConditions({ ...OPTIONAL_CONDITIONS_OFF, candidateTopPct: DEFAULT_CANDIDATE_TOP_PCT, ...(def.conditions as StrategyConditions) });
-        setDraftTrade(def.trade as TradeConfig);
+        setDraftTrade({ ...OPTIONAL_TRADE_OFF, ...(def.trade as TradeConfig) });
         setDraftSide(def.side ?? 'SHORT');
         setStrategyName(def.name);
       }
@@ -483,7 +483,7 @@ export default function Strategy() {
 
   function applyPreset(p: AdminPreset) {
     setDraftConditions({ ...OPTIONAL_CONDITIONS_OFF, candidateTopPct: DEFAULT_CANDIDATE_TOP_PCT, ...(p.conditions as StrategyConditions) });
-    setDraftTrade(p.trade as TradeConfig);
+    setDraftTrade({ ...OPTIONAL_TRADE_OFF, ...(p.trade as TradeConfig) });
     setDraftSide(p.side ?? 'SHORT');
     setStrategyName(p.name);
     setApplyMsg(`"${p.name}" 적용됨`);
@@ -544,7 +544,7 @@ export default function Strategy() {
     getPresets().then(({ default: def }) => {
       if (def) {
         setDraftConditions({ ...OPTIONAL_CONDITIONS_OFF, candidateTopPct: DEFAULT_CANDIDATE_TOP_PCT, ...(def.conditions as StrategyConditions) });
-        setDraftTrade(def.trade as TradeConfig);
+        setDraftTrade({ ...OPTIONAL_TRADE_OFF, ...(def.trade as TradeConfig) });
         setDraftSide(def.side ?? 'SHORT');
         setStrategyName(def.name);
         defaultApplied = true;
@@ -556,7 +556,7 @@ export default function Strategy() {
     setEditingId(s.id);
     setStrategyName(s.name);
     setDraftConditions({ ...OPTIONAL_CONDITIONS_OFF, candidateTopPct: FULL_CANDIDATE_TOP_PCT, ...s.conditions });
-    setDraftTrade(s.trade);
+    setDraftTrade({ ...OPTIONAL_TRADE_OFF, ...s.trade });
     setDraftSide(s.side ?? 'SHORT');
     setSearchParams({ edit: s.id });
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -972,6 +972,27 @@ export default function Strategy() {
               )}
             </div>
           )}
+          <div className="space-y-2">
+            <div className="flex items-center gap-3">
+              <input type="checkbox" id="maxOpenPositions" className="w-4 h-4 accent-accent"
+                checked={draftTrade.maxOpenPositions != null}
+                onChange={e => setDraftTrade({ maxOpenPositions: e.target.checked ? 10 : undefined })} />
+              <label htmlFor="maxOpenPositions" className="text-sm text-gray-300 cursor-pointer">
+                동시 보유 최대 개수 <span className="text-gray-500 text-xs">(신호가 한꺼번에 몰리는 날 진입 제한)</span>
+              </label>
+            </div>
+            {draftTrade.maxOpenPositions != null && (
+              <div className="ml-7 space-y-2">
+                <NumberInput label="" value={draftTrade.maxOpenPositions}
+                  onChange={v => setDraftTrade({ maxOpenPositions: Math.max(1, Math.round(v)) })} min={1} max={200} unit="개까지 (이 전략이 보유한 포지션 수)"
+                  fieldId="max-open-positions" emptyTracker={emptyFields} />
+                <p className="text-xs text-gray-600">
+                  꽉 차면 하나가 청산될 때까지 새로 진입하지 않습니다. 이미 보유한 포지션은 건드리지 않습니다. 그리드 추가 매수는 개수에 넣지 않습니다.
+                  실거래·가상거래에만 적용되고, 백테스트·전략 검증은 코인별로 따로 계산하므로 반영되지 않습니다.
+                </p>
+              </div>
+            )}
+          </div>
           <div className="flex items-center gap-3">
             <input type="checkbox" id="blockLossSymbols" className="w-4 h-4 accent-accent"
               checked={draftTrade.blockLossSymbols ?? false}

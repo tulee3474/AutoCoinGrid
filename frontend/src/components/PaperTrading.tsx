@@ -336,6 +336,7 @@ export default function PaperTrading() {
                     {pullbackLabel(s.conditions, s.side) && <>{pullbackLabel(s.conditions, s.side)} ·{' '}</>}
                     {s.conditions.rsi.timeframe}봉 ·{' '}
                     레버리지 {s.trade.leverage}x
+                    {s.trade.maxOpenPositions ? <> · 최대 {s.trade.maxOpenPositions}개</> : null}
                   </div>
                 </div>
                 <div className="flex items-center gap-2 flex-shrink-0">
