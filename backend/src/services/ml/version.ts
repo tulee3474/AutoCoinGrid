@@ -10,9 +10,8 @@ export function strategyHash(s: { conditions: unknown; trade: unknown; side: str
   return crypto.createHash('sha1').update(JSON.stringify([s.conditions, s.trade, s.side])).digest('hex').slice(0, 16);
 }
 
-// 백테스트 규칙 버전 — 2: 그리드 도달 시 RSI 과열 청산(gridRsiSkipThreshold) 반영.
-// 이 설정을 쓰는 전략만 결과가 달라지므로, 그런 전략의 옛 표본만 다시 수집·채점
-export const SIM_VER = 2;
-export function simOutdated(ver: number | null | undefined, trade: { gridRsiSkipThreshold?: number | null; gridEnabled?: boolean } | null): boolean {
-  return (ver ?? 1) < SIM_VER && trade?.gridRsiSkipThreshold != null && trade.gridEnabled !== false;
-}
+// 백테스트 규칙 버전 — 바뀌면 옛 규칙으로 만든 학습 표본은 다음 학습 때 다시 수집하고, AI 판정도 다시 채점
+//   2: 그리드 도달 시 RSI 과열 청산(gridRsiSkipThreshold) 반영
+//   3: 체결 밀림 비용 반영 (모든 거래의 순손익이 달라짐)
+export const SIM_VER = 3;
+export const simOutdated = (ver: number | null | undefined): boolean => (ver ?? 1) < SIM_VER;

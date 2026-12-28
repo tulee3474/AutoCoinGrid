@@ -115,6 +115,7 @@ export interface BacktestTrade {
   gridsFilled: number;
   // 순손익 (펀딩피·수수료 반영) — 이전 버전 결과(스토어에 남은 것)엔 없을 수 있음
   commissionUsdt?: number;
+  slippageUsdt?: number;        // 체결 밀림 비용 (음수)
   fundingUsdt?: number;
   fundingMissing?: boolean;
   netPnlUsdt?: number;
@@ -145,6 +146,7 @@ export interface BacktestResult {
   totalPnlPct: number;
   net?: PnlStats;               // 순손익 기준 (위 winRate/avg*/expectedValuePct는 가격 기준)
   avgCommissionPct?: number;    // 거래당 평균 수수료 (증거금 대비 %, 음수)
+  avgSlippagePct?: number;      // 거래당 평균 체결 밀림 (증거금 대비 %, 음수)
   avgFundingPct?: number;       // 거래당 평균 펀딩피 (증거금 대비 %, 음수=지불)
   fundingMissingTrades?: number;
   usd?: UsdStats;
@@ -191,6 +193,7 @@ export interface ValidationResult {
   net?: PnlStats;               // 순손익 기준 (신호 없을 땐 없음)
   recentNet?: PnlStats;
   avgCommissionPct?: number;
+  avgSlippagePct?: number;
   avgFundingPct?: number;
   fundingMissingTrades?: number;
   usd?: UsdStats;

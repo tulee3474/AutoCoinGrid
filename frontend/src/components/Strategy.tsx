@@ -220,7 +220,7 @@ function CoinDetailModal({
                         <div className="flex items-center justify-between">
                           <span className="text-gray-400">{fmtDate(t.entryTime)}</span>
                           <span className={`font-semibold num ${(t.netPnlPct ?? t.pnlPct) > 0 ? 'text-up' : 'text-down'}`}
-                            title={t.netPnlPct !== undefined ? `가격 ${t.pnlPct.toFixed(2)}% · 수수료 $${(t.commissionUsdt ?? 0).toFixed(2)} · 펀딩 ${t.fundingMissing ? '미반영' : '$' + (t.fundingUsdt ?? 0).toFixed(2)}` : undefined}>
+                            title={t.netPnlPct !== undefined ? `가격 ${t.pnlPct.toFixed(2)}% · 수수료 $${(t.commissionUsdt ?? 0).toFixed(2)} · 체결 밀림 $${(t.slippageUsdt ?? 0).toFixed(2)} · 펀딩 ${t.fundingMissing ? '미반영' : '$' + (t.fundingUsdt ?? 0).toFixed(2)}` : undefined}>
                             {(t.netPnlPct ?? t.pnlPct) > 0 ? '+' : ''}{(t.netPnlPct ?? t.pnlPct).toFixed(2)}%
                           </span>
                           <span className={`px-1.5 py-0.5 rounded ${
@@ -393,7 +393,7 @@ function ValidationPanel({ result, loading, conditions, trade, side }: {
         </div>
         {costSummary(result) && (
           <p className="text-xs text-gray-500 mb-4">
-            승률·평균·EV는 펀딩피·수수료(시장가 0.05%)를 뺀 순손익 기준 · {costSummary(result)}
+            승률·평균·EV는 펀딩피·수수료(시장가 0.05%)·체결 밀림(진입 0.1%, 익절·손절 0.5% — 실거래 측정값)을 뺀 순손익 기준 · {costSummary(result)}
           </p>
         )}
         <div className="-mt-3 mb-4 space-y-0.5">

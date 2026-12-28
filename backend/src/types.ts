@@ -85,6 +85,7 @@ export interface BacktestTrade {
   gridsFilled: number;
   // 순손익 (펀딩피·수수료 반영) — pnlPct와 같은 기준(투입 증거금 합계 대비 %)
   commissionUsdt: number;        // 음수 (진입·그리드·청산 전부 시장가 수수료)
+  slippageUsdt: number;          // 음수 (체결 밀림 — 계산된 가격보다 불리하게 체결되는 비용, backtest.ts SLIPPAGE_*)
   fundingUsdt: number;           // 음수=지불, fundingMissing이면 0
   fundingMissing: boolean;       // 과거 펀딩비 조회 실패/생략으로 펀딩피 미반영
   netPnlUsdt: number;
@@ -123,6 +124,7 @@ export interface BacktestResult {
   // 순손익(펀딩피·수수료 반영) 기준 통계 — 위 winRate/avg*/expectedValuePct는 가격 기준
   net: PnlStats;
   avgCommissionPct: number;      // 거래당 평균 수수료 (증거금 대비 %, 음수)
+  avgSlippagePct: number;        // 거래당 평균 체결 밀림 (증거금 대비 %, 음수)
   avgFundingPct: number;         // 거래당 평균 펀딩피 (증거금 대비 %, 음수=지불, 반영된 거래만)
   fundingMissingTrades: number;
   usd: UsdStats;                 // 금액 기준 (그리드로 증거금이 커진 손실 거래의 무게까지 반영)

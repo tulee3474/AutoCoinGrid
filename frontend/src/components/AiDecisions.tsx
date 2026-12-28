@@ -224,7 +224,7 @@ export default function AiDecisions({ strategyId }: { strategyId: string }) {
                       {/* 익절인데 순손익이 마이너스처럼 보이는 경우: 가격은 목표에 닿았지만 펀딩·수수료가 더 컸던 것 */}
                       {Math.abs((r.simNetPnlPct ?? 0) - (r.simGrossPnlPct ?? 0)) >= 1 && (
                         <span className="block text-[10px] text-gray-600">
-                          가격 {pct(r.simGrossPnlPct ?? 0)} · 펀딩·수수료 {pct((r.simNetPnlPct ?? 0) - (r.simGrossPnlPct ?? 0))}
+                          가격 {pct(r.simGrossPnlPct ?? 0)} · 펀딩·수수료·밀림 {pct((r.simNetPnlPct ?? 0) - (r.simGrossPnlPct ?? 0))}
                         </span>
                       )}
                     </span>

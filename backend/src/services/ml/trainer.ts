@@ -192,7 +192,7 @@ async function runTraining(userId: string, strategyId: string, opts: TrainOption
   // 증거금 배수 도입 전 표본은 금액 기준 계산이 틀리므로 다시 수집 (실거래 표본은 다시 변환)
   if (!data || data.marginVer !== 1) await prisma.mlSample.deleteMany({ where: { strategyId, source: 'live' } });
   let carry: Map<string, (number | null)[]> | undefined;
-  if (opts.reset || !data || data.configHash !== hash || data.featureVer !== FEATURE_VER || data.marginVer !== 1 || simOutdated(data.simVer, trade)) {
+  if (opts.reset || !data || data.configHash !== hash || data.featureVer !== FEATURE_VER || data.marginVer !== 1 || simOutdated(data.simVer)) {
     // 미결제약정·롱숏비율은 최근 30일만 다시 받을 수 있음 → 그동안 모아둔 값은 새 표본에 이어 붙임
     // (시장 데이터라 전략 설정과 무관. 사용자가 직접 '처음부터 다시 수집'을 고른 경우엔 옛 값을 쓰지 않음)
     if (!opts.reset) {

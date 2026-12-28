@@ -5,7 +5,7 @@ import { TradeConfig, Side } from '../../types';
 import { resolveReEntryCooldownHours } from '../gridUtils';
 import { auc } from './gbdt';
 import { liveNetPct } from './liveNet';
-import { SIM_VER, simOutdated } from './version';
+import { SIM_VER } from './version';
 
 // ── AI 판정 사후 평가 ──────────────────────────────────────────
 // 판정(통과/차단) 시각·가격에 진입했다고 가정하고, 판정 당시 매매 설정으로 백테스트와 같은 규칙으로 시뮬레이션.
@@ -38,12 +38,12 @@ export async function evaluatePendingDecisions(limit = 100): Promise<{ done: num
     take: limit,
     select: EVAL_SELECT,
   });
-  // 옛 백테스트 규칙(RSI 과열 청산 없음)으로 채점한 판정 중 그리드가 체결된 것 → 결과가 달라질 수 있어 다시 채점.
+  // 옛 백테스트 규칙으로 채점한 판정 → 순손익이 달라지므로 다시 채점 (한 번에 50건씩).
   // 다시 채점하는 데 실패하면 기존 결과를 그대로 둠
-  const redo = (await prisma.mlDecision.findMany({
-    where: { evalStatus: 'done', skipReason: null, evalVer: { lt: SIM_VER }, simGrids: { gt: 0 } },
+  const redo = await prisma.mlDecision.findMany({
+    where: { evalStatus: 'done', skipReason: null, evalVer: { lt: SIM_VER } },
     orderBy: { decidedAt: 'desc' }, take: 50, select: EVAL_SELECT,
-  })).filter(d => simOutdated(1, d.trade as unknown as TradeConfig));
+  });
   const redoIds = new Set(redo.map(d => d.id));
   let done = 0, unresolved = 0, pending = 0;
   for (const d of [...rows, ...redo]) {

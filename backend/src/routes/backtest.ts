@@ -178,6 +178,7 @@ router.post('/validate', async (req, res) => {
     const fundedTrades = allTrades.filter(t => !t.fundingMissing);
     const avgOf = (xs: number[]) => xs.length > 0 ? xs.reduce((a, b) => a + b, 0) / xs.length : 0;
     const avgCommissionPct = avgOf(allTrades.map(t => t.commissionUsdt / marginOf(t) * 100));
+    const avgSlippagePct   = avgOf(allTrades.map(t => t.slippageUsdt / marginOf(t) * 100));
     const avgFundingPct    = avgOf(fundedTrades.map(t => t.fundingUsdt / marginOf(t) * 100));
 
     res.json({
@@ -194,7 +195,7 @@ router.post('/validate', async (req, res) => {
       recentAvgLossPct,
       recentExpectedValuePct,
       net, recentNet,
-      avgCommissionPct, avgFundingPct,
+      avgCommissionPct, avgSlippagePct, avgFundingPct,
       fundingMissingTrades: allTrades.length - fundedTrades.length,
       // 금액 기준 (거래당 평균 순손익 ÷ 진입금) — 그리드로 증거금이 커진 손절의 무게까지 반영
       usd:       computeUsdStats(allTrades.map(t => ({ netUsdt: t.netPnlUsdt, baseUsdt: trade.entryAmountUsdt }))),

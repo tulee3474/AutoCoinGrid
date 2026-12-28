@@ -15,6 +15,9 @@ import { Kline, Side, TradeConfig, BacktestTrade } from '../types';
 const H = 3_600_000;
 const TOUCH_TOL = 0.004;   // 마크가격과 캔들(체결가)의 차이 허용 — 이만큼 가까우면 닿은 것으로 봄
 
+// 가상 지갑 기록에는 체결 밀림 비용이 없으므로 다시 계산한 순손익에서도 제외 (기록과 잔고가 어긋나지 않게)
+const paperNet = (t: BacktestTrade) => t.pnlUsdt + t.commissionUsdt + t.fundingUsdt;
+
 export type AuditStatus =
   | 'fixable'     // 허위 익절 + 실제 결과 확정 → 보정 대상
   | 'open'        // 허위 익절이지만 다시 계산하면 아직 청산 전 → 보정하지 않음
@@ -127,7 +130,7 @@ export async function runAudit(): Promise<AuditReport> {
         if (!sim || sim.fundingMissing) { item.note = '다시 계산할 데이터 부족'; continue; }
         if (sim.exitReason === 'timeout' && sim.exitTime >= klines[klines.length - 1].openTime) { item.status = 'open'; item.note = '다시 계산하면 아직 보유 중'; continue; }
         item.status = 'fixable';
-        item.fix = { exitTime: sim.exitTime, exitPrice: sim.exitPrice, exitReason: sim.exitReason, netUsdt: sim.netPnlUsdt, sim };
+        item.fix = { exitTime: sim.exitTime, exitPrice: sim.exitPrice, exitReason: sim.exitReason, netUsdt: paperNet(sim), sim };
       }
     } catch (e: any) {
       report.skipped += list.length;
@@ -161,8 +164,8 @@ export async function applyAudit(reportAt: number): Promise<{ fixed: number; ski
           correctedFrom: { exitTime: exitTime.toISOString(), exitPrice, exitReason, pnlPct, pnlUsdt, gridsFilled, avgEntryPrice, totalEntryUsdt, fundingFee, commission, feesSynced, feesEstimated },
         },
       });
-      await tx.paperWallet.update({ where: { id: l.walletId }, data: { balance: { increment: s.netPnlUsdt - oldNet } } });
-      deltaUsdt += s.netPnlUsdt - oldNet;
+      await tx.paperWallet.update({ where: { id: l.walletId }, data: { balance: { increment: paperNet(s) - oldNet } } });
+      deltaUsdt += paperNet(s) - oldNet;
       return true;
     });
     if (ok) fixed++; else skipped++;

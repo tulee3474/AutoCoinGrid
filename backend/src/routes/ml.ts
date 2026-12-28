@@ -50,7 +50,7 @@ async function dataStatus(row: any) {
     liveTradesAvailable: liveTrades,
     configChanged: !!d?.configHash && d.configHash !== strategyHash({ conditions: row.conditions, trade: row.trade, side: row.side }),
     // 서버 업데이트로 입력값 또는 백테스트 규칙이 바뀜 → 다음 학습 때 처음부터 수집
-    featureChanged: !!d?.configHash && (d.featureVer !== FEATURE_VER || simOutdated(d.simVer, row.trade)),
+    featureChanged: !!d?.configHash && (d.featureVer !== FEATURE_VER || simOutdated(d.simVer)),
   };
 }
 

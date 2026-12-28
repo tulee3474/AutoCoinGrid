@@ -13,12 +13,13 @@ export const fmtSignedPct = (v: number, digits = 2) => `${v >= 0 ? '+' : ''}${v.
 
 // "가격 기준 EV +x% · 수수료 -y% · 펀딩 -z% (펀딩 미반영 n건)" 한 줄 요약
 export function costSummary(r: {
-  expectedValuePct: number; avgCommissionPct?: number; avgFundingPct?: number; fundingMissingTrades?: number;
+  expectedValuePct: number; avgCommissionPct?: number; avgSlippagePct?: number; avgFundingPct?: number; fundingMissingTrades?: number;
 }): string | null {
   if (r.avgCommissionPct === undefined) return null;
   const parts = [
     `가격 기준 EV ${fmtSignedPct(r.expectedValuePct)}`,
     `거래당 수수료 ${fmtSignedPct(r.avgCommissionPct)}`,
+    ...(r.avgSlippagePct !== undefined ? [`체결 밀림 ${fmtSignedPct(r.avgSlippagePct)}`] : []),
     `펀딩 ${fmtSignedPct(r.avgFundingPct ?? 0)}`,
   ];
   const missing = r.fundingMissingTrades ?? 0;

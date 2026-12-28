@@ -43,6 +43,7 @@ function TradeRow({ trade, idx }: { trade: BacktestResult['trades'][0]; idx: num
           <div className="text-[10px] font-normal text-gray-500" title="가격 손익 / 수수료 / 펀딩피 (USDT)">
             가격 {trade.pnlPct >= 0 ? '+' : ''}{trade.pnlPct.toFixed(1)}%
             {' · '}수수료 ${(trade.commissionUsdt ?? 0).toFixed(2)}
+            {trade.slippageUsdt !== undefined && ` · 밀림 $${trade.slippageUsdt.toFixed(2)}`}
             {' · '}펀딩 {trade.fundingMissing ? '미반영' : `$${(trade.fundingUsdt ?? 0).toFixed(2)}`}
           </div>
         )}
@@ -254,7 +255,7 @@ export default function Backtest() {
 
             {costSummary(backtestResult) && (
               <p className="text-xs text-gray-500 mt-3">
-                승률·평균·EV는 펀딩피·수수료(시장가 0.05%)를 뺀 순손익 기준 · {costSummary(backtestResult)}
+                승률·평균·EV는 펀딩피·수수료(시장가 0.05%)·체결 밀림(진입 0.1%, 익절·손절 0.5% — 실거래 측정값)을 뺀 순손익 기준 · {costSummary(backtestResult)}
               </p>
             )}
             <div className="mt-1"><UsdLine stats={backtestResult.usd} pctEv={nb.expectedValuePct} /></div>
