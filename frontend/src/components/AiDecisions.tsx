@@ -241,6 +241,19 @@ export default function AiDecisions({ strategyId }: { strategyId: string }) {
                 </td>
                 <td className="py-1.5">
                   {r.correct === null ? <span className="text-gray-600">⏳</span> : r.correct ? <span className="text-up">✅ 맞음</span> : <span className="text-down">❌ 틀림</span>}
+                  {/* 판정 근거: 모델 학습 목표 기준으로 '좋은 거래'였는지 — 손실이어도 큰 손실 기준 안쪽이면 좋은 거래 */}
+                  {r.evalStatus === 'done' && r.simNetPnlPct !== null && (() => {
+                    const net = r.simNetPnlPct;
+                    const base = r.mlTarget === 'avoidLossUsd' ? net * (1 + (r.simGrids ?? 0)) : net;
+                    const cut = r.mlTarget === 'profit' ? 0 : -(r.lossCutPct ?? 0);
+                    const label = r.mlTarget === 'avoidLossUsd' ? '진입금 대비' : '순손익';
+                    return (
+                      <span className="block text-[10px] text-gray-600 whitespace-nowrap">
+                        {label} {pct(base)} / 기준 {r.mlTarget === 'profit' ? '0%' : `${cut.toFixed(1)}%`}
+                        {r.good && net < 0 && r.mlTarget !== 'profit' && ' · 손실이지만 큰 손실 아님'}
+                      </span>
+                    );
+                  })()}
                 </td>
                 <td className="py-1.5 pl-2 text-right">
                   <button onClick={() => removeOne(r.id, `${fmtDateTime(r.decidedAt)} ${r.symbol}`)} title="이 판정 기록 삭제"
@@ -254,7 +267,7 @@ export default function AiDecisions({ strategyId }: { strategyId: string }) {
       </div>
       <p className="text-[11px] text-gray-600">
         가정 결과는 실제 거래가 아니라 "그 시각·가격에 진입했다면"을 계산한 값입니다 (차단된 신호도 막지 않았다면 어땠는지 계산). 실제 진입은 '실제 진입' 칸을 보세요.
-        맞음 기준은 모델의 학습 목표와 같습니다 — 큰 금액 손실 피하기: 진입금 대비 큰 손실이었는지(그리드 체결 반영) / 큰 손실 피하기(%): 증거금 대비 큰 손실이었는지 / 수익 여부: 순손익이 플러스였는지.
+        맞음 기준은 모델의 학습 목표와 같습니다 (AI 칸 아래 작은 글씨가 그 거래의 판정 근거) — 큰 금액 손실 피하기: 진입금 대비 큰 손실이었는지(그리드 체결 시 증거금이 커져 손실 %도 그만큼 커짐 — 그리드 1회면 순손익 %의 2배). 손실이어도 기준보다 작으면 '좋은 거래'로 봅니다 / 큰 손실 피하기(%): 증거금 대비 큰 손실이었는지 / 수익 여부: 순손익이 플러스였는지.
         차단이 맞음 = 실제로 나쁜 거래를 막음, 통과가 맞음 = 좋은 거래를 들여보냄. 결과 칸에 마우스를 올리면 청산 시각·그리드 체결 수가 보입니다. 최근 300건까지 표시 (전체는 CSV).
       </p>
     </div>
