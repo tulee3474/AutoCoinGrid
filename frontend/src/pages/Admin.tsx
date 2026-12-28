@@ -10,6 +10,7 @@ import {
 } from '../utils/api';
 import { StrategyConditions, TradeConfig, DEFAULT_CONDITIONS, DEFAULT_TRADE, Side, mirrorConditionsForSide, mirrorTradeForSide } from '../types';
 import { fmtDate } from '../utils/datetime';
+import PaperAudit from '../components/PaperAudit';
 
 interface UserDetail {
   id: string;
@@ -1083,6 +1084,8 @@ export default function Admin() {
           </div>
         </div>
       </div>
+
+      <PaperAudit />
 
       {/* BTC 도미넌스 데이터 관리 */}
       <div className="bg-card border border-border rounded-xl p-4 mb-6">

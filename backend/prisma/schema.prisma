@@ -110,6 +110,7 @@ model PaperTradeLog {
   commission      Float    @default(0)      // 진입+그리드+청산 수수료 (시장가 0.05% 가정, 음수)
   feesSynced      Boolean  @default(false)  // 위 두 값을 계산해 지갑 잔고에 반영했는지
   feesEstimated   Boolean  @default(false)  // 체결 시각을 캔들로 추정해 계산했는지 (도입 전 기록)
+  correctedFrom   Json?    // 허위 익절을 실제 시세로 보정한 경우 원래 값 (paperAudit.ts, 되돌리기용). null = 보정 안 함
 
   wallet PaperWallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
 

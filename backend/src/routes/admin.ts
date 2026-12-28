@@ -7,7 +7,7 @@ import { isLiveRunning, startLiveScanner, stopLiveScanner, getRunningLiveUserIds
 import { binance } from '../services/binance';
 import { dirSign } from '../services/gridUtils';
 import { Side } from '../types';
-import { auditPhantomTakeProfits } from '../services/paperAudit';
+import { auditState, startAudit, applyAudit } from '../services/paperAudit';
 
 const noop = () => {};
 
@@ -246,15 +246,21 @@ router.post('/scanners/live/:userId/stop', requireAdmin, (req: Request, res: Res
   res.json({ ok: true, message: '실거래 스캐너 중지됨' });
 });
 
-// POST /api/admin/audit-phantom-takeprofits — 1회성 감사: 그리드 1회 체결 후 "가짜 익절"로
-// 잘못 기록된 과거 가상거래를 바이낸스 과거 캔들로 재검증해 통계에서 제거 (6cae548의 근본 원인은
-// 이미 수정됐으므로 이후 신규 거래엔 영향 없음 — 이 엔드포인트는 과거 기록 정리 전용)
-router.post('/audit-phantom-takeprofits', requireAdmin, async (_req: Request, res: Response) => {
+// ── 가상거래 허위 익절 점검·보정 (services/paperAudit.ts) ──────────────
+// 점검은 읽기만 하고 몇 분 걸리므로 백그라운드로 실행 → GET으로 진행 상황과 목록 확인 → 목록을 본 뒤 보정 적용
+router.get('/paper-audit', requireAdmin, (_req: Request, res: Response) => {
+  const { running, report, error } = auditState();
+  res.json({ running, error, report: report && { ...report, items: report.items.map(({ fix, ...i }) => ({ ...i, fix: fix && { exitTime: fix.exitTime, exitPrice: fix.exitPrice, exitReason: fix.exitReason, netUsdt: fix.netUsdt } })) } });
+});
+router.post('/paper-audit/start', requireAdmin, (_req: Request, res: Response) => {
+  startAudit();
+  res.json({ ok: true });
+});
+router.post('/paper-audit/apply', requireAdmin, async (req: Request, res: Response) => {
   try {
-    const result = await auditPhantomTakeProfits();
-    res.json(result);
+    res.json(await applyAudit(Number(req.body?.reportAt)));
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(409).json({ error: e.message });
   }
 });
 

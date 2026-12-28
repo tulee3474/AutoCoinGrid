@@ -1,6 +1,7 @@
 import { binance, estimateLiquidationPrice } from './binance';
 import { scanMarket } from './scanner';
 import { checkMlFilter } from './ml/filter';
+import { tpSlEffectiveFrom } from './paperTpSl';
 import { checkFundingNow, shouldLogFundingBlock, fmtFundingCost } from './fundingFilter';
 import { openPaperPosition, closePaperPosition, getOrCreateWallet, isPaperEntryEligible } from './paperWallet';
 import { computeIndicators } from './indicator';
@@ -250,23 +251,19 @@ async function runScanCycle(userId: string, broadcast: (data: unknown) => void) 
           }
         }
 
-        // 60초 폴링 사이에 놓친 SL/TP: 캔들 HIGH/LOW로 소급 감지
-        // 그리드가 체결될 때마다 TP/SL 가격 자체가 바뀌므로, 그리드 체결 "전" 캔들까지 지금(그리드
-        // 체결 후)의 TP/SL로 검사하면 안 됨 — 그 시점엔 포지션이 아직 작았고 실제 적용 중이던 문턱값도
-        // 달랐는데, 나중에 낮아진(숏 기준) TP를 그 이전 캔들 저가와 비교해 실제로는 없었던 익절을
-        // 만들어내는 버그가 있었음(TUT 실사례로 확인 — 그리드 체결 전 캔들의 저가가 우연히 그리드
-        // 체결 후 TP보다 낮아 그 시점에 익절된 것으로 잘못 기록됨). 마지막으로 체결된 그리드의 트리거
-        // 캔들 이후만 검사 대상으로 좁힘(그리드 안 채워졌으면 기존과 동일하게 오픈 시점부터).
+        // 60초 폴링 사이에 놓친 SL/TP: 캔들 HIGH/LOW로 소급 감지. 그리드 체결 전 캔들을 지금의 TP/SL과 비교하면
+        // 허위 익절이 생기므로, 마지막 체결 이후 캔들만 검사 (paperTpSl.ts)
         if (!exitReason) {
-          let tpSlEffectiveFrom = pos.openedAt.getTime();
-          if (effectiveGridsFilled > 0 && gridPrices.length > 0) {
-            const lastGridPrice = gridPrices[effectiveGridsFilled - 1];
-            const triggerCandle = posKlines.find(k =>
-              posSide === 'SHORT' ? k.high >= lastGridPrice : k.low <= lastGridPrice
-            );
-            if (triggerCandle) tpSlEffectiveFrom = triggerCandle.closeTime;
-          }
-          const tpSlKlines = posKlines.filter(k => k.openTime >= tpSlEffectiveFrom);
+          const recorded = (Array.isArray(pos.fills) ? pos.fills : []) as { time: number; qty: number }[];
+          const from = tpSlEffectiveFrom({
+            openedAt: pos.openedAt.getTime(), gridsFilled: effectiveGridsFilled,
+            lastGridPrice: gridPrices[effectiveGridsFilled - 1] ?? null,
+            // 이번 사이클에 체결됐으면 지금, 아니면 기록된 마지막 체결 시각 (이력이 온전할 때만)
+            lastFillTime: effectiveGridsFilled > currentGridsFilled ? Date.now()
+              : recorded.length === effectiveGridsFilled + 1 ? recorded[recorded.length - 1].time : null,
+            klines: posKlines, side: posSide, now: Date.now(),
+          });
+          const tpSlKlines = posKlines.filter(k => k.openTime >= from);
           for (const k of tpSlKlines) {
             if (posSide === 'SHORT') {
               if (k.high >= pos.stopLossPrice)   { exitReason = 'stopLoss';   exitPrice = pos.stopLossPrice;   break; }

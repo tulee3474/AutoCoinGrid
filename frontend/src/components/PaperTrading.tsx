@@ -63,6 +63,7 @@ interface TradeLog {
   fundingFee?: number;
   commission?: number;
   feesSynced?: boolean;
+  correctedFrom?: { exitPrice: number; exitReason: string; pnlUsdt: number } | null;   // 허위 익절을 보정한 경우 원래 값
   feesEstimated?: boolean;      // 기능 도입 전 거래: 그리드 체결 시각을 캔들로 추정해 계산
 }
 
@@ -572,7 +573,9 @@ export default function PaperTrading() {
                             {' · '}펀딩피 <span className="num text-gray-300">{fmtSigned(log.fundingFee ?? 0)}</span>
                             {' · '}수수료 <span className="num text-gray-300">{fmtSigned(log.commission ?? 0)}</span>
                             {' · '}순손익 <span className={`num font-semibold ${netOf(log) >= 0 ? 'text-up' : 'text-down'}`}>{fmtSigned(netOf(log))}</span>
-                            {log.feesEstimated && <span className="text-gray-600"> (그리드 체결 시각 추정)</span>}
+                            {log.correctedFrom
+                              ? <span className="text-warn"> (보정됨 — 원래 ${log.correctedFrom.exitPrice.toPrecision(4)} 익절로 잘못 기록)</span>
+                              : log.feesEstimated && <span className="text-gray-600"> (그리드 체결 시각 추정)</span>}
                           </div>
                         ) : (
                           <div className="text-gray-600">펀딩피/수수료 계산 대기 중 (몇 분 안에 자동 반영)</div>

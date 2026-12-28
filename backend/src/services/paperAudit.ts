@@ -1,102 +1,173 @@
-// ── 가상거래 "그리드 체결 전 캔들로 익절 오판" 버그 소급 감사/보정 ──────────────
-// autoScanner.ts의 TP/SL 소급 감지 버그(수정: 6cae548)로 인해, 그리드가 1회 체결된 뒤 익절로
-// 종료된 과거 거래 중 일부는 실제로는 그 시점에 도달하지 않았던 익절가를 그리드 체결 "전" 캔들의
-// 저가/고가와 잘못 비교해 익절로 기록됐을 수 있음. 이 함수는 그런 과거 기록을 실제 바이낸스 과거
-// 캔들로 재검증해서 "가짜 익절"이었던 거래를 찾아 통계에서 제거한다(원인 코드는 이미 수정됐으므로
-// 앞으로의 신규 거래는 영향 없음 — 이건 이미 종료된 과거 기록만을 위한 1회성 감사).
-//
-// 그리드가 2회 이상 체결된 거래는 최종 평균단가만으로는 각 레벨의 정확한 체결가를 역산할 수 없어
-// (여러 가격 조합이 같은 평균에 도달 가능) 검증 대상에서 제외한다 — 잘못 건드리는 것보다 안전.
-
+// ── 가상거래 허위 익절 점검·보정 ──────────────────────────────────
+// 그리드가 체결되면 익절가가 바뀌는데, 체결 "전" 캔들의 저가를 새 익절가와 비교해 실제로는 닿은 적 없는
+// 가격에 익절한 것으로 기록되던 버그(원인 수정: paperTpSl.ts)의 과거 기록 정리용.
+//   1) 점검: 읽기만 함. 그리드 체결 후 가격이 익절가에 닿은 적이 있는지 1시간봉으로 확인하고,
+//      닿지 않았으면 같은 진입 시각·가격·전략 설정으로 다시 계산해 실제 결과를 추정
+//   2) 보정: 점검 목록 중 결과가 확정된 거래만 새 결과로 교체하고 지갑 잔고에 차액 반영.
+//      원래 값은 correctedFrom에 남김 (되돌리기용)
+import { Prisma } from '@prisma/client';
 import prisma from '../lib/prisma';
 import { binance } from './binance';
-import { Side } from '../types';
+import { simulateEntryAt } from './backtest';
+import { calcPdfGridPrices, calcPdfAvgEntry } from './gridUtils';
+import { Kline, Side, TradeConfig, BacktestTrade } from '../types';
 
-interface AuditResult {
-  checked: number;
-  skippedAmbiguous: number;
-  confirmedLegit: number;
-  fixedPhantom: number;
-  errors: number;
-  details: string[];
+const H = 3_600_000;
+const TOUCH_TOL = 0.004;   // 마크가격과 캔들(체결가)의 차이 허용 — 이만큼 가까우면 닿은 것으로 봄
+
+export type AuditStatus =
+  | 'fixable'     // 허위 익절 + 실제 결과 확정 → 보정 대상
+  | 'open'        // 허위 익절이지만 다시 계산하면 아직 청산 전 → 보정하지 않음
+  | 'uncertain';  // 허위 익절이지만 당시 전략 설정을 확인할 수 없음 → 보정하지 않음
+
+export interface AuditItem {
+  id: string; email: string; walletId: string; strategyName: string; symbol: string; side: string;
+  entryTime: number; exitTime: number; exitPrice: number; netUsdt: number;
+  status: AuditStatus; note?: string;
+  fix?: { exitTime: number; exitPrice: number; exitReason: string; netUsdt: number; sim: BacktestTrade };
+}
+export interface AuditReport {
+  at: number;
+  checked: number;       // 그리드 체결 후 익절로 기록된 거래
+  legit: number;         // 가격이 실제로 닿음
+  skipped: number;       // 캔들이 없어 확인 불가
+  items: AuditItem[];    // 허위 익절
 }
 
-// 그리드 1회 체결 시 최종(조화)평균단가 = 2 / (1/entryPrice + 1/gridPrice) → gridPrice로 역산
-function reconstructGridPrice(entryPrice: number, avgEntryPrice: number): number | null {
-  const sumInv = 2 / avgEntryPrice - 1 / entryPrice;
-  if (sumInv <= 0) return null;
-  const gridPrice = 1 / sumInv;
-  return Number.isFinite(gridPrice) && gridPrice > 0 ? gridPrice : null;
+interface LogRow {
+  id: string; walletId: string; strategyName: string; symbol: string; side: string;
+  entryTime: Date; exitTime: Date; entryPrice: number; avgEntryPrice: number; exitPrice: number;
+  gridsFilled: number; leverage: number; entryAmountUsdt: number;
+  pnlUsdt: number; fundingFee: number; commission: number; feesSynced: boolean;
 }
 
-export async function auditPhantomTakeProfits(): Promise<AuditResult> {
-  const result: AuditResult = { checked: 0, skippedAmbiguous: 0, confirmedLegit: 0, fixedPhantom: 0, errors: 0, details: [] };
+// 기록된 평균단가가 나오는 그리드 간격(%)을 역산 → 마지막으로 체결된 그리드 가격까지 계산
+export function solveGrid(l: Pick<LogRow, 'entryPrice' | 'avgEntryPrice' | 'gridsFilled' | 'leverage'>, side: Side): { spacing: number; last: number } | null {
+  const avgAt = (sp: number) => calcPdfAvgEntry(l.entryPrice, calcPdfGridPrices(l.entryPrice, l.leverage, l.gridsFilled, sp, side));
+  const over = (sp: number) => (side === 'SHORT' ? avgAt(sp) > l.avgEntryPrice : avgAt(sp) < l.avgEntryPrice);
+  let lo = 0, hi = side === 'SHORT' ? 1000 : 99 * l.leverage;
+  if (!(l.avgEntryPrice > 0) || !over(hi) || Math.abs(l.avgEntryPrice / l.entryPrice - 1) < 1e-4) return null;
+  for (let i = 0; i < 60; i++) { const mid = (lo + hi) / 2; if (over(mid)) hi = mid; else lo = mid; }
+  const spacing = (lo + hi) / 2;
+  return { spacing, last: calcPdfGridPrices(l.entryPrice, l.leverage, l.gridsFilled, spacing, side)[l.gridsFilled - 1] };
+}
 
-  // 그리드 1회 체결 + 익절로 종료된 과거 거래만 대상 (그 외는 이 버그와 무관하거나 검증 불가)
-  const candidates = await prisma.paperTradeLog.findMany({
-    where: { exitReason: 'takeProfit', gridsFilled: 1 },
-    orderBy: { exitTime: 'asc' }
+/** 그리드에 닿은 캔들부터 청산까지 익절가에 닿은 적이 있으면 true, 없으면 false, 그리드 도달을 확인할 수 없으면 null */
+export function tookProfitForReal(l: Pick<LogRow, 'entryTime' | 'exitTime' | 'exitPrice'>, gridPrice: number, klines: Kline[], side: Side): boolean | null {
+  const life = klines.filter(k => k.openTime + H > l.entryTime.getTime() && k.openTime <= l.exitTime.getTime());
+  const s = side === 'SHORT' ? 1 : -1;
+  const from = life.findIndex(k => (s > 0 ? k.high >= gridPrice * (1 - TOUCH_TOL) : k.low <= gridPrice * (1 + TOUCH_TOL)));
+  if (from < 0) return null;
+  // 그리드에 닿은 캔들은 안에서의 순서를 알 수 없으므로 포함 (의심스러우면 정상으로 봄)
+  return life.slice(from).some(k => (s > 0 ? k.low <= l.exitPrice * (1 + TOUCH_TOL) : k.high >= l.exitPrice * (1 - TOUCH_TOL)));
+}
+
+// 지금 전략 설정이 그 거래의 익절폭·그리드 간격과 맞는지 — 다르면 당시 설정이 아니라 다시 계산할 수 없음
+function configMismatch(l: LogRow, t: TradeConfig | undefined, spacing: number): string | null {
+  if (!t) return '전략이 삭제됨';
+  if (t.gridEnabled === false || t.gridLevels < l.gridsFilled) return '그리드 개수 설정이 다름';
+  if (t.leverage !== l.leverage) return '레버리지 설정이 다름';
+  if (Math.abs(t.gridSpacing - spacing) > 1) return `그리드 간격이 다름 (당시 ${spacing.toFixed(0)}%, 지금 ${t.gridSpacing}%)`;
+  const tp = Math.abs(1 - l.exitPrice / l.avgEntryPrice) * 100;
+  if (Math.abs(t.takeProfitPct - tp) > 0.3) return `익절 설정이 다름 (당시 ${tp.toFixed(1)}%, 지금 ${t.takeProfitPct}%)`;
+  return null;
+}
+
+let running: { done: number; total: number; startedAt: number } | null = null;
+let last: AuditReport | null = null;
+let lastError: string | null = null;
+export const auditState = () => ({ running, report: last, error: lastError });
+
+export function startAudit(): void {
+  if (running) return;
+  running = { done: 0, total: 0, startedAt: Date.now() };
+  lastError = null;
+  runAudit().then(r => { last = r; }).catch(e => { lastError = e?.message ?? String(e); console.error('[paper-audit] 점검 실패', e); }).finally(() => { running = null; });
+}
+
+export async function runAudit(): Promise<AuditReport> {
+  const logs: LogRow[] = await prisma.paperTradeLog.findMany({
+    where: { exitReason: 'takeProfit', gridsFilled: { gt: 0 }, correctedFrom: { equals: Prisma.DbNull } },
   });
+  const wallets = await prisma.paperWallet.findMany({ select: { id: true, userId: true, user: { select: { email: true } } } });
+  const owner = new Map(wallets.map(w => [w.id, { userId: w.userId, email: w.user.email }]));
+  const strategies = await prisma.strategy.findMany({ select: { userId: true, name: true, trade: true } });
+  const trades = new Map(strategies.map(s => [`${s.userId}|${s.name}`, s.trade as unknown as TradeConfig]));
 
-  for (const log of candidates) {
-    result.checked++;
+  const bySym = new Map<string, LogRow[]>();
+  for (const l of logs) (bySym.get(l.symbol) ?? bySym.set(l.symbol, []).get(l.symbol)!).push(l);
+  if (running) running.total = bySym.size;
+  const report: AuditReport = { at: Date.now(), checked: logs.length, legit: 0, skipped: 0, items: [] };
+
+  for (const [symbol, list] of bySym) {
     try {
-      const side = (log.side as Side) ?? 'SHORT';
-      const avgEntry = log.avgEntryPrice > 0 ? log.avgEntryPrice : log.entryPrice;
+      const minT = Math.min(...list.map(l => l.entryTime.getTime()));
+      const klines = await binance.getFuturesKlinesRange(symbol, '1h', minT - 2 * H);
+      for (const l of list) {
+        const side = (l.side as Side) ?? 'SHORT';
+        const grid = solveGrid(l, side);
+        const real = grid ? tookProfitForReal(l, grid.last, klines, side) : null;
+        if (real === null) { report.skipped++; continue; }
+        if (real) { report.legit++; continue; }
 
-      const gridPrice = reconstructGridPrice(log.entryPrice, avgEntry);
-      // 역산된 그리드가가 방향과 안 맞으면(숏인데 진입가보다 낮다든가) 데이터 이상 — 건드리지 않음
-      const gridDirectionOk = gridPrice !== null && (side === 'SHORT' ? gridPrice > log.entryPrice : gridPrice < log.entryPrice);
-      if (!gridDirectionOk) {
-        result.skippedAmbiguous++;
-        continue;
+        const o = owner.get(l.walletId);
+        const item: AuditItem = {
+          id: l.id, email: o?.email ?? '?', walletId: l.walletId, strategyName: l.strategyName, symbol, side,
+          entryTime: l.entryTime.getTime(), exitTime: l.exitTime.getTime(), exitPrice: l.exitPrice,
+          netUsdt: l.pnlUsdt + (l.feesSynced ? l.fundingFee + l.commission : 0), status: 'uncertain',
+        };
+        report.items.push(item);
+        const cfg = trades.get(`${o?.userId}|${l.strategyName}`);
+        const why = configMismatch(l, cfg, grid!.spacing);
+        if (why) { item.note = why; continue; }
+        const funding = await binance.getFundingRateHistory(symbol, l.entryTime.getTime() - 8 * H, true);
+        const sim = await simulateEntryAt(
+          klines.filter(k => k.openTime >= l.entryTime.getTime() - 2 * H), l.entryTime.getTime(), l.entryPrice,
+          { ...cfg!, entryAmountUsdt: l.entryAmountUsdt }, '1h', side, symbol, funding);
+        if (!sim || sim.fundingMissing) { item.note = '다시 계산할 데이터 부족'; continue; }
+        if (sim.exitReason === 'timeout' && sim.exitTime >= klines[klines.length - 1].openTime) { item.status = 'open'; item.note = '다시 계산하면 아직 보유 중'; continue; }
+        item.status = 'fixable';
+        item.fix = { exitTime: sim.exitTime, exitPrice: sim.exitPrice, exitReason: sim.exitReason, netUsdt: sim.netPnlUsdt, sim };
       }
-
-      const klines = await binance.getFuturesKlinesSince(log.symbol, '1h', log.entryTime.getTime());
-      const windowKlines = klines.filter(k => k.openTime <= log.exitTime.getTime());
-
-      const triggerCandle = windowKlines.find(k =>
-        side === 'SHORT' ? k.high >= gridPrice! : k.low <= gridPrice!
-      );
-      if (!triggerCandle) {
-        // 캔들 데이터로 그리드 체결 시점을 못 찾음(데이터 유효기간 초과 등) — 검증 불가, 건드리지 않음
-        result.skippedAmbiguous++;
-        continue;
-      }
-
-      // 그리드 체결 "이후" 캔들 중 실제로 기록된 익절가(log.exitPrice)에 도달한 적이 있는지 재검증
-      const postGridKlines = windowKlines.filter(k => k.openTime >= triggerCandle.closeTime);
-      const legitimateHit = postGridKlines.some(k =>
-        side === 'SHORT' ? k.low <= log.exitPrice : k.high >= log.exitPrice
-      );
-
-      if (legitimateHit) {
-        result.confirmedLegit++;
-        continue;
-      }
-
-      // 가짜 익절로 확정 — 거래 기록 삭제 + 지갑 잔고에서 해당 손익만큼 회수(원금 반환은 그대로 둠)
-      await prisma.$transaction(async tx => {
-        const wallet = await tx.paperWallet.findUnique({ where: { id: log.walletId } });
-        if (!wallet) return;
-        await tx.paperWallet.update({
-          where: { id: wallet.id },
-          data:  { balance: Math.max(0, wallet.balance - log.pnlUsdt) }
-        });
-        await tx.paperTradeLog.delete({ where: { id: log.id } });
-      });
-
-      result.fixedPhantom++;
-      result.details.push(
-        `[보정] ${log.symbol} (${side}) 진입 ${log.entryTime.toISOString()} — 기록된 익절가 $${log.exitPrice}는 ` +
-        `그리드 체결(약 $${gridPrice!.toPrecision(5)}, ${triggerCandle.closeTime}) 이후 실제로 도달한 적 없음 → ` +
-        `가짜 익절 기록 삭제, 지갑 잔고 $${log.pnlUsdt.toFixed(2)} 회수`
-      );
     } catch (e: any) {
-      result.errors++;
-      result.details.push(`[오류] ${log.symbol} (${log.id}): ${e.message}`);
+      report.skipped += list.length;
+      console.warn(`[paper-audit] ${symbol} 확인 실패: ${e.message}`);
     }
+    if (running) running.done++;
   }
+  report.items.sort((a, b) => b.entryTime - a.entryTime);
+  return report;
+}
 
-  return result;
+/** 마지막 점검 목록의 보정 대상만 적용. 점검 후 기록이 바뀌었거나 이미 보정된 거래는 건너뜀 */
+export async function applyAudit(reportAt: number): Promise<{ fixed: number; skipped: number; deltaUsdt: number }> {
+  if (running) throw new Error('점검이 진행 중입니다');
+  if (!last || last.at !== reportAt) throw new Error('점검 목록이 바뀌었습니다 — 다시 점검한 뒤 적용하세요');
+  let fixed = 0, skipped = 0, deltaUsdt = 0;
+  for (const it of last.items) {
+    if (it.status !== 'fixable' || !it.fix) continue;
+    const s = it.fix.sim;
+    const ok = await prisma.$transaction(async tx => {
+      const l = await tx.paperTradeLog.findUnique({ where: { id: it.id } });
+      if (!l || l.correctedFrom !== null || l.exitPrice !== it.exitPrice) return false;
+      const oldNet = l.pnlUsdt + (l.feesSynced ? l.fundingFee + l.commission : 0);
+      const { exitTime, exitPrice, exitReason, pnlPct, pnlUsdt, gridsFilled, avgEntryPrice, totalEntryUsdt, fundingFee, commission, feesSynced, feesEstimated } = l;
+      await tx.paperTradeLog.update({
+        where: { id: l.id },
+        data: {
+          exitTime: new Date(s.exitTime), exitPrice: s.exitPrice, exitReason: s.exitReason, pnlPct: s.pnlPct, pnlUsdt: s.pnlUsdt,
+          gridsFilled: s.gridsFilled, avgEntryPrice: s.avgEntryPrice, totalEntryUsdt: l.entryAmountUsdt * (1 + s.gridsFilled),
+          fundingFee: s.fundingUsdt, commission: s.commissionUsdt, feesSynced: true, feesEstimated: true,
+          correctedFrom: { exitTime: exitTime.toISOString(), exitPrice, exitReason, pnlPct, pnlUsdt, gridsFilled, avgEntryPrice, totalEntryUsdt, fundingFee, commission, feesSynced, feesEstimated },
+        },
+      });
+      await tx.paperWallet.update({ where: { id: l.walletId }, data: { balance: { increment: s.netPnlUsdt - oldNet } } });
+      deltaUsdt += s.netPnlUsdt - oldNet;
+      return true;
+    });
+    if (ok) fixed++; else skipped++;
+  }
+  console.log(`[paper-audit] 허위 익절 보정 ${fixed}건, 건너뜀 ${skipped}건, 잔고 합계 변화 $${deltaUsdt.toFixed(2)}`);
+  last = null;   // 같은 목록을 두 번 적용하지 않도록
+  return { fixed, skipped, deltaUsdt };
 }

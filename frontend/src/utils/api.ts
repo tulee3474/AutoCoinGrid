@@ -69,6 +69,25 @@ export const deleteAdminUser = (userId: string) =>
 export const getAdminScanners = () =>
   adminApi.get('/admin/scanners').then(r => r.data as { paperUserIds: string[]; liveUserIds: string[] });
 
+// 가상거래 허위 익절 점검·보정
+export interface PaperAuditState {
+  running: { done: number; total: number; startedAt: number } | null;
+  error: string | null;
+  report: {
+    at: number; checked: number; legit: number; skipped: number;
+    items: {
+      id: string; email: string; strategyName: string; symbol: string; side: string;
+      entryTime: number; exitTime: number; exitPrice: number; netUsdt: number;
+      status: 'fixable' | 'open' | 'uncertain'; note?: string;
+      fix?: { exitTime: number; exitPrice: number; exitReason: string; netUsdt: number };
+    }[];
+  } | null;
+}
+export const getPaperAudit = () => adminApi.get('/admin/paper-audit').then(r => r.data as PaperAuditState);
+export const startPaperAudit = () => adminApi.post('/admin/paper-audit/start').then(r => r.data);
+export const applyPaperAudit = (reportAt: number) =>
+  adminApi.post('/admin/paper-audit/apply', { reportAt }).then(r => r.data as { fixed: number; skipped: number; deltaUsdt: number });
+
 export const adminStartPaperScanner = (userId: string) =>
   adminApi.post(`/admin/scanners/paper/${userId}/start`).then(r => r.data);
 export const adminStopPaperScanner = (userId: string) =>
