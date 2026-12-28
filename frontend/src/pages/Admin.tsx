@@ -8,7 +8,7 @@ import {
   getPresets, adminCreatePreset, adminUpdatePreset, adminDeletePreset,
   AdminUser, AdminPreset
 } from '../utils/api';
-import { StrategyConditions, TradeConfig, DEFAULT_CONDITIONS, DEFAULT_TRADE, Side, mirrorConditionsForSide, mirrorTradeForSide } from '../types';
+import { StrategyConditions, TradeConfig, DEFAULT_CONDITIONS, DEFAULT_TRADE, Side, mirrorConditionsForSide, mirrorTradeForSide, pullbackLabel } from '../types';
 import { fmtDate } from '../utils/datetime';
 import PaperAudit from '../components/PaperAudit';
 
@@ -194,6 +194,7 @@ function UserDetailPanel({ detail }: { detail: UserDetail }) {
                           <div><span className="text-gray-600">가격변화 기준 </span><span className="text-gray-300">{c?.priceChangeTimeframe}</span></div>
                           <div><span className="text-gray-600">BTC 도미넌스 </span><span className="text-gray-300">&lt;{c?.btcDominanceMax}%</span></div>
                           <div><span className="text-gray-600">상장 초기 제외 </span><span className="text-gray-300">{c?.minListingDays != null ? `${c.minListingDays}일 미만` : '비활성'}</span></div>
+                          <div><span className="text-gray-600">24h 되돌림 </span><span className="text-gray-300">{(c && pullbackLabel(c, s.side === 'LONG' ? 'LONG' : 'SHORT')) ?? '비활성'}</span></div>
                           <div><span className="text-gray-600">최근 급락 제외 </span><span className="text-gray-300">{c?.noRecentCrash != null ? `${c.noRecentCrash.days}일 내 -${c.noRecentCrash.dropPct}%` : '비활성'}</span></div>
                         </div>
                       </div>
@@ -469,6 +470,19 @@ function PresetForm({
               )}
               {c.minListingDays != null && <span className="text-xs text-gray-500 flex-shrink-0">일 미만 제외</span>}
               {c.minListingDays == null && <span className="text-xs text-gray-500">비활성</span>}
+            </div>
+          </F>
+          <F label={side === 'SHORT' ? '24h 고점 대비 하락률' : '24h 저점 대비 반등률'}>
+            <div className="flex items-center gap-1">
+              <input type="checkbox" checked={c.minPullback24hPct != null}
+                onChange={e => sc({ minPullback24hPct: e.target.checked ? 10 : undefined })}
+                className="w-4 h-4 accent-accent flex-shrink-0" />
+              {c.minPullback24hPct != null && (
+                <input type="number" value={c.minPullback24hPct}
+                  onChange={e => sc({ minPullback24hPct: +e.target.value })}
+                  className="w-full bg-surface border border-border rounded px-2 py-1 text-xs text-gray-200 focus:outline-none focus:border-accent" />
+              )}
+              <span className="text-xs text-gray-500 flex-shrink-0">{c.minPullback24hPct != null ? '% 이상' : '비활성'}</span>
             </div>
           </F>
           <F label={side === 'SHORT' ? '최근 급락 이력 제외' : '최근 급등 이력 제외'}>

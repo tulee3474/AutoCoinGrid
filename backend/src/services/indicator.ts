@@ -1,4 +1,4 @@
-import { Kline } from '../types';
+import { Kline, Side, StrategyConditions } from '../types';
 
 // ── RSI (Wilder 방식) ─────────────────────────────────────────
 
@@ -73,6 +73,19 @@ export function calc24hChange(closes: number[], candlesPerDay: number): number {
   const prev = closes[closes.length - 1 - candlesPerDay];
   const curr = closes[closes.length - 1];
   return prev === 0 ? 0 : ((curr - prev) / prev) * 100;
+}
+
+// ── 24시간 고점(롱은 저점) 대비 되돌림 % ─────────────────────
+// 숏: 고점에서 내려온 비율 (고점 100 → 현재 90 = 10) / 롱: 저점에서 올라온 비율 (저점 100 → 현재 110 = 10)
+
+export function pullbackPct(side: Side, price: number, high24h: number, low24h: number): number {
+  return side === 'SHORT' ? (high24h - price) / high24h * 100 : (price - low24h) / low24h * 100;
+}
+
+/** 되돌림 조건 통과 여부 — 스캐너(실거래·가상)와 백테스트 공용. 켜져 있는데 고점·저점 값이 없으면 진입 안 함 */
+export function pullbackPass(c: StrategyConditions, side: Side, price: number, high24h: number, low24h: number): boolean {
+  if (!c.minPullback24hPct) return true;
+  return pullbackPct(side, price, high24h, low24h) >= c.minPullback24hPct;
 }
 
 // ── 캔들 개수/인터벌 변환 ────────────────────────────────────

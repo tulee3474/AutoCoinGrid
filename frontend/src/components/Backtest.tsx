@@ -117,6 +117,7 @@ export default function Backtest() {
           {[
             { label: 'RSI',         value: `${draftConditions.rsi.min} ~ ${draftConditions.rsi.max}` },
             { label: '24h 상승률',  value: `+${draftConditions.priceChange24h.min}% ~ +${draftConditions.priceChange24h.max}%` },
+            ...(draftConditions.minPullback24hPct ? [{ label: draftSide === 'LONG' ? '24h 저점 대비' : '24h 고점 대비', value: `${draftSide === 'LONG' ? '+' : '-'}${draftConditions.minPullback24hPct}% 이상` }] : []),
             { label: '레버리지',    value: `${draftTrade.leverage}x` },
             { label: '그리드',      value: `${draftTrade.gridLevels}개 × +${draftTrade.gridSpacing}%` },
             { label: 'TP / SL',     value: `${draftTrade.takeProfitPct}% / ${draftTrade.stopLossPct}%` },

@@ -7,7 +7,7 @@ import {
   getPaperScannerStatus, startPaperScanner, stopPaperScanner,
   getStrategies, toggleStrategy, deleteStrategy, getPaperStrategyStats
 } from '../utils/api';
-import { StrategyConfig } from '../types';
+import { StrategyConfig, pullbackLabel } from '../types';
 import { fmtDate, fmtDateTime, fmtTime } from '../utils/datetime';
 
 interface WalletSummary {
@@ -333,6 +333,7 @@ export default function PaperTrading() {
                   <div className="text-xs text-gray-500 mt-0.5">
                     RSI {s.conditions.rsi.min}~{s.conditions.rsi.max} ·{' '}
                     24h +{s.conditions.priceChange24h.min}% 이상 ·{' '}
+                    {pullbackLabel(s.conditions, s.side) && <>{pullbackLabel(s.conditions, s.side)} ·{' '}</>}
                     {s.conditions.rsi.timeframe}봉 ·{' '}
                     레버리지 {s.trade.leverage}x
                   </div>

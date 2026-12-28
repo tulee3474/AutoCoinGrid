@@ -25,6 +25,9 @@ export interface StrategyConditions {
   // null/미설정 = 비활성. 하루 펀딩 비용(명목가치 대비 %)이 이 값보다 크면 진입 안 함 — services/fundingFilter.ts
   // (숏: 펀딩비 마이너스가 비용 / 롱: 플러스가 비용. 정산 간격이 달라도 하루치로 환산해 비교)
   maxFundingCostPerDay?: number | null;
+  // null/미설정 = 비활성. 24시간 고점(롱은 저점) 대비 이 % 이상 되돌린 코인만 진입
+  // (숏: 고점에서 하락 — 급등이 꺾인 뒤 진입 / 롱: 저점에서 반등). services/indicator.ts pullbackPass
+  minPullback24hPct?: number | null;
   // 하위 호환성 유지
   priceAboveMa200?: boolean;
 }

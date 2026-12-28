@@ -21,6 +21,8 @@ export interface StrategyConditions {
   candidateTopPct?: number | null;
   // null/미설정 = 비활성. 하루 펀딩 비용(명목가치 대비 %)이 이 값보다 크면 진입 안 함 (숏: 펀딩비 마이너스가 비용)
   maxFundingCostPerDay?: number | null;
+  // null/미설정 = 비활성. 24시간 고점(롱은 저점) 대비 이 % 이상 되돌린 코인만 진입 (백엔드와 동일)
+  minPullback24hPct?: number | null;
   // 하위 호환성
   priceAboveMa200?: boolean;
 }
@@ -208,6 +210,21 @@ export interface ValidationResult {
   }[];
   message?: string;
 }
+
+// 저장된 전략·프리셋을 폼에 불러올 때 먼저 깔아주는 값 — 거기에 없는 선택 조건은 '꺼짐'으로.
+// (폼은 기존 값 위에 덮어쓰는 방식이라, 안 깔면 직전에 보던 전략의 필터가 남아 그대로 저장됨)
+// null이 아니라 undefined: 저장 시 필드 자체가 빠져서, 그대로 다시 저장해도 AI 학습 데이터가 '설정 바뀜'으로 처리되지 않음
+export const OPTIONAL_CONDITIONS_OFF: Partial<StrategyConditions> = {
+  minListingDays: undefined,
+  noRecentCrash: undefined,
+  btcChangeFilter: undefined,
+  maxFundingCostPerDay: undefined,
+  minPullback24hPct: undefined,
+};
+
+/** 전략 카드용 한 줄 — 켜져 있을 때만 (예: "고점 대비 -10%") */
+export const pullbackLabel = (c: StrategyConditions, side: Side = 'SHORT'): string | null =>
+  c.minPullback24hPct ? (side === 'LONG' ? `저점 대비 +${c.minPullback24hPct}% 이상` : `고점 대비 -${c.minPullback24hPct}% 이상`) : null;
 
 export const DEFAULT_SIDE: Side = 'SHORT';
 

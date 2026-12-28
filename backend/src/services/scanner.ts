@@ -1,5 +1,5 @@
 import { binance } from './binance';
-import { computeIndicators } from './indicator';
+import { computeIndicators, pullbackPass } from './indicator';
 import { StrategyConditions, MarketSnapshot, Side } from '../types';
 import { selectTopVolume } from './candidateFilter';
 
@@ -87,6 +87,8 @@ export async function scanMarket(
   });
 
   const candidates = selectTopVolume(universe, conditions.candidateTopPct)
+    // 24h 고점(롱은 저점) 대비 되돌림 — 티커에 24h 고가/저가가 들어 있어 추가 조회 없음
+    .filter(t => pullbackPass(conditions, side, parseFloat(t.lastPrice), parseFloat(t.highPrice), parseFloat(t.lowPrice)))
     .filter(t => {
       // 24h 모드는 가격 변화율로 바로 필터 (weight 추가 소모 없음, 이미 받은 티커 데이터)
       if (priceChangeTf === '24h') {

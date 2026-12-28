@@ -3,7 +3,7 @@ import FundingWhatIf from './FundingWhatIf';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { useStore } from '../store';
 import { createStrategy, updateStrategy, getStrategies, deleteStrategy, toggleStrategy, validateStrategy, runBacktest, getPresets, AdminPreset } from '../utils/api';
-import { ValidationResult, BacktestResult, StrategyConditions, TradeConfig, Side, mirrorConditionsForSide, mirrorTradeForSide, DEFAULT_CANDIDATE_TOP_PCT, FULL_CANDIDATE_TOP_PCT } from '../types';
+import { ValidationResult, BacktestResult, StrategyConditions, TradeConfig, Side, mirrorConditionsForSide, mirrorTradeForSide, DEFAULT_CANDIDATE_TOP_PCT, FULL_CANDIDATE_TOP_PCT, OPTIONAL_CONDITIONS_OFF, pullbackLabel } from '../types';
 import { fmtDate } from '../utils/datetime';
 import { netStatsOf, costSummary } from '../utils/netPnl';
 import MoneyEv, { headlineEv } from './MoneyEv';
@@ -461,7 +461,7 @@ export default function Strategy() {
           setEditingId(editId);
           setStrategyName(target.name);
           // 저장된 전략에 필드가 없으면(기존 전략) 현재 draft의 기본값이 새어 들어오지 않도록 100으로 고정
-          setDraftConditions({ candidateTopPct: FULL_CANDIDATE_TOP_PCT, ...target.conditions });
+          setDraftConditions({ ...OPTIONAL_CONDITIONS_OFF, candidateTopPct: FULL_CANDIDATE_TOP_PCT, ...target.conditions });
           setDraftTrade(target.trade);
           setDraftSide(target.side ?? 'SHORT');
           defaultApplied = true; // 기본값 덮어쓰기 방지
@@ -473,7 +473,7 @@ export default function Strategy() {
       setRecommended(rec);
       if (!defaultApplied && def) {
         defaultApplied = true;
-        setDraftConditions({ candidateTopPct: DEFAULT_CANDIDATE_TOP_PCT, ...(def.conditions as StrategyConditions) });
+        setDraftConditions({ ...OPTIONAL_CONDITIONS_OFF, candidateTopPct: DEFAULT_CANDIDATE_TOP_PCT, ...(def.conditions as StrategyConditions) });
         setDraftTrade(def.trade as TradeConfig);
         setDraftSide(def.side ?? 'SHORT');
         setStrategyName(def.name);
@@ -482,7 +482,7 @@ export default function Strategy() {
   }, []);
 
   function applyPreset(p: AdminPreset) {
-    setDraftConditions({ candidateTopPct: DEFAULT_CANDIDATE_TOP_PCT, ...(p.conditions as StrategyConditions) });
+    setDraftConditions({ ...OPTIONAL_CONDITIONS_OFF, candidateTopPct: DEFAULT_CANDIDATE_TOP_PCT, ...(p.conditions as StrategyConditions) });
     setDraftTrade(p.trade as TradeConfig);
     setDraftSide(p.side ?? 'SHORT');
     setStrategyName(p.name);
@@ -543,7 +543,7 @@ export default function Strategy() {
     // 기본 프리셋으로 복원
     getPresets().then(({ default: def }) => {
       if (def) {
-        setDraftConditions({ candidateTopPct: DEFAULT_CANDIDATE_TOP_PCT, ...(def.conditions as StrategyConditions) });
+        setDraftConditions({ ...OPTIONAL_CONDITIONS_OFF, candidateTopPct: DEFAULT_CANDIDATE_TOP_PCT, ...(def.conditions as StrategyConditions) });
         setDraftTrade(def.trade as TradeConfig);
         setDraftSide(def.side ?? 'SHORT');
         setStrategyName(def.name);
@@ -555,7 +555,7 @@ export default function Strategy() {
   const handleStartEdit = (s: (typeof strategies)[0]) => {
     setEditingId(s.id);
     setStrategyName(s.name);
-    setDraftConditions({ candidateTopPct: FULL_CANDIDATE_TOP_PCT, ...s.conditions });
+    setDraftConditions({ ...OPTIONAL_CONDITIONS_OFF, candidateTopPct: FULL_CANDIDATE_TOP_PCT, ...s.conditions });
     setDraftTrade(s.trade);
     setDraftSide(s.side ?? 'SHORT');
     setSearchParams({ edit: s.id });
@@ -731,6 +731,31 @@ export default function Strategy() {
                 <NumberInput label="" value={draftConditions.minListingDays}
                   onChange={v => setDraftConditions({ minListingDays: v })} min={1} max={365} unit="일 미만 상장 코인 제외"
                   fieldId="min-listing-days" emptyTracker={emptyFields} />
+              </div>
+            )}
+          </div>
+          <div className="space-y-2">
+            <div className="flex items-center gap-3">
+              <input type="checkbox" id="minPullback" className="w-4 h-4 accent-accent"
+                checked={draftConditions.minPullback24hPct != null}
+                onChange={e => setDraftConditions({ minPullback24hPct: e.target.checked ? 10 : undefined })} />
+              <label htmlFor="minPullback" className="text-sm text-gray-300 cursor-pointer">
+                {draftSide === 'SHORT'
+                  ? <>24시간 고점 대비 하락률 <span className="text-gray-500 text-xs">(급등이 꺾이기 시작한 코인만 진입)</span></>
+                  : <>24시간 저점 대비 반등률 <span className="text-gray-500 text-xs">(급락이 멈추고 반등한 코인만 진입)</span></>}
+              </label>
+            </div>
+            {draftConditions.minPullback24hPct != null && (
+              <div className="ml-7 space-y-2">
+                <NumberInput label="" value={draftConditions.minPullback24hPct}
+                  onChange={v => setDraftConditions({ minPullback24hPct: v })} min={0} max={90}
+                  unit={draftSide === 'SHORT' ? '% 이상 내려왔을 때만 진입' : '% 이상 올라왔을 때만 진입'} fieldId="min-pullback" emptyTracker={emptyFields} />
+                <p className="text-xs text-gray-600">
+                  {draftSide === 'SHORT'
+                    ? `예: 24시간 최고가가 100이면 ${+(100 - draftConditions.minPullback24hPct).toFixed(2)} 이하로 내려왔을 때만 숏. `
+                    : `예: 24시간 최저가가 100이면 ${+(100 + draftConditions.minPullback24hPct).toFixed(2)} 이상으로 올라왔을 때만 롱. `}
+                  가격 변화율 조건도 그대로 함께 만족해야 합니다. 백테스트·전략 검증·가상·실거래에 똑같이 적용됩니다.
+                </p>
               </div>
             )}
           </div>
@@ -1056,6 +1081,7 @@ export default function Strategy() {
                   <span className="text-sm text-gray-200">{s.name}</span>
                   <span className="text-xs text-gray-500 ml-2">
                     RSI ≥ {s.conditions.rsi.min} / {CHANGE_TF_LABEL[s.conditions.priceChangeTimeframe ?? '24h']} +{s.conditions.priceChange24h.min}% 이상
+                    {pullbackLabel(s.conditions, s.side) && <> / {pullbackLabel(s.conditions, s.side)}</>}
                   </span>
                 </div>
                 <div className="flex items-center gap-2">

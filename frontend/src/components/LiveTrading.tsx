@@ -7,7 +7,7 @@ import {
   getLiveAccount, getLiveReconcile, LiveReconcile, closeLivePosition, extendLivePosition, clearLiveLogs, editLiveLog, getStrategies, toggleStrategy, deleteStrategy, getMe,
   LivePosition, LiveTradeLog, ScanLogEntry, LiveAccountInfo, LiveStats
 } from '../utils/api';
-import { StrategyConfig, Side } from '../types';
+import { StrategyConfig, Side, pullbackLabel } from '../types';
 import { fmtDateTime, fmtTime } from '../utils/datetime';
 
 const EXIT_LABEL: Record<string, { text: string; cls: string }> = {
@@ -408,6 +408,7 @@ export default function LiveTrading() {
                   <div className="text-xs text-gray-500 mt-0.5">
                     RSI {s.conditions.rsi.min}~{s.conditions.rsi.max} ·{' '}
                     24h +{s.conditions.priceChange24h.min}% 이상 ·{' '}
+                    {pullbackLabel(s.conditions, s.side) && <>{pullbackLabel(s.conditions, s.side)} ·{' '}</>}
                     레버리지 {s.trade.leverage}x · 진입 ${s.trade.entryAmountUsdt}
                   </div>
                 </div>

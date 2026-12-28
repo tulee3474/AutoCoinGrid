@@ -1,5 +1,5 @@
 import { Kline, StrategyConditions, TradeConfig, BacktestResult, BacktestTrade, Side, PnlStats, UsdStats } from '../types';
-import { calcRSI, calc24hChange, candlesPerDay } from './indicator';
+import { calcRSI, calc24hChange, candlesPerDay, pullbackPass } from './indicator';
 import { calcPdfGridPrices, calcPdfAvgEntry, calcPdfStopLoss, calcTakeProfitPrice, calcSimpleStopLoss, calcIsolatedLiquidationPrice, capSlWithLiquidation, truncateGridsToSafeZone, resolveReEntryCooldownHours, dirSign } from './gridUtils';
 import { binance, binanceMaster, pickLeverageBracket, LeverageBracket, FundingRateRow } from './binance';
 import { fundingCostAt, fundingBlocked } from './fundingFilter';
@@ -106,6 +106,13 @@ function checkConditions(
     btcChangePass = btcChange >= conditions.btcChangeFilter.min && btcChange <= conditions.btcChangeFilter.max;
   }
 
+  // 24h 고점/저점 대비 되돌림 — 신호 캔들까지 최근 24시간 캔들 기준 (스캐너는 티커의 24h 고가/저가 사용, 같은 범위)
+  let pullPass = true;
+  if (conditions.minPullback24hPct) {
+    const day = klines.slice(Math.max(0, idx + 1 - cpd), idx + 1);
+    pullPass = pullbackPass(conditions, side, klines[idx].close, Math.max(...day.map(k => k.high)), Math.min(...day.map(k => k.low)));
+  }
+
   const rsiPass = side === 'SHORT'
     ? rsi >= conditions.rsi.min
     : rsi <= (conditions.rsi.max ?? 100);
@@ -114,7 +121,8 @@ function checkConditions(
     rsiPass &&
     priceChange >= conditions.priceChange24h.min &&
     priceChange <= conditions.priceChange24h.max &&
-    btcChangePass
+    btcChangePass &&
+    pullPass
     // && btcDomPass
   );
 }
