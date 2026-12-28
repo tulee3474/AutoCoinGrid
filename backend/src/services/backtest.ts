@@ -209,7 +209,8 @@ async function simulateTrade(
     // 그리드 체결로 평균단가가 바뀐 만큼 TP/SL도 재계산 (실거래/가상거래와 동일 로직) —
     // 안 하면 SL이 최초 진입가 기준 캡에 고정돼 남은 그리드가 그 캡보다 먼 가격에 있으면
     // 절대 채워질 수 없는 문제가 생겨 실제 동작과 백테스트 결과가 어긋남
-    if (filledNow > gridsFilled) {
+    const gridFilledHere = filledNow > gridsFilled;
+    if (gridFilledHere) {
       // RSI 과열이면 그리드를 포기하고 그 자리에서 전체 청산 (새로 닿은 레벨마다 순서대로 확인)
       let rsiExit: { time: number; price: number } | null = null;
       let fillTo = filledNow;
@@ -243,7 +244,10 @@ async function simulateTrade(
 
     // 숏: SL은 위쪽(HIGH로 도달)/TP는 아래쪽(LOW로 도달) / 롱: 반대
     const hitSl = side === 'SHORT' ? candle.high >= stopLossPrice   : candle.low  <= stopLossPrice;
-    const hitTp = side === 'SHORT' ? candle.low  <= takeProfitPrice : candle.high >= takeProfitPrice;
+    // 그리드가 체결된 캔들에서는 익절가가 방금 바뀜 → 그 캔들의 저가(롱은 고가)는 체결 '전' 가격일 수 있어 믿지 않고,
+    // 체결 뒤가 확실한 종가가 새 익절가에 닿았을 때만 익절로 봄 (아니면 다음 캔들부터 확인)
+    const tpProbe = gridFilledHere ? candle.close : side === 'SHORT' ? candle.low : candle.high;
+    const hitTp = side === 'SHORT' ? tpProbe <= takeProfitPrice : tpProbe >= takeProfitPrice;
 
     if (hitSl) {
       exitPrice  = stopLossPrice;
