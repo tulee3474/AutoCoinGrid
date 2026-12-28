@@ -6,7 +6,7 @@ import { createStrategy, updateStrategy, getStrategies, deleteStrategy, toggleSt
 import { ValidationResult, BacktestResult, StrategyConditions, TradeConfig, Side, mirrorConditionsForSide, mirrorTradeForSide, DEFAULT_CANDIDATE_TOP_PCT, FULL_CANDIDATE_TOP_PCT } from '../types';
 import { fmtDate } from '../utils/datetime';
 import { netStatsOf, costSummary } from '../utils/netPnl';
-import UsdLine from './UsdLine';
+import MoneyEv, { headlineEv } from './MoneyEv';
 
 // ── 공통 입력 ────────────────────────────────────────────────
 
@@ -167,7 +167,7 @@ function CoinDetailModal({
   }, [symbol]);
 
   const modalNet = result ? netStatsOf(result) : null;
-  const isPositiveEV = (modalNet?.expectedValuePct ?? 0) > 0;
+  const isPositiveEV = !!modalNet && headlineEv(result?.usd, modalNet.expectedValuePct) > 0;
 
   return (
     <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={onClose}>
@@ -198,12 +198,12 @@ function CoinDetailModal({
                 </p>
               ) : (
                 <>
-                  <div className="grid grid-cols-2 gap-3 mb-4">
+                  <div className="mb-3"><MoneyEv stats={result.usd} pctEv={modalNet!.expectedValuePct} isNet={modalNet!.isNet} /></div>
+                  <div className="grid grid-cols-3 gap-3 mb-4">
                     {[
                       { label: '총 신호', value: `${result.totalTrades}회` },
                       { label: '승률', value: `${(modalNet!.winRate * 100).toFixed(1)}%`, color: modalNet!.winRate >= 0.5 ? 'text-up' : 'text-down' },
                       { label: '평균 수익', value: `+${modalNet!.avgProfitPct.toFixed(1)}%`, color: 'text-up' },
-                      { label: modalNet!.isNet ? '순손익 EV' : '기댓값 EV', value: `${modalNet!.expectedValuePct >= 0 ? '+' : ''}${modalNet!.expectedValuePct.toFixed(2)}%`, color: isPositiveEV ? 'text-up' : 'text-down' },
                     ].map(({ label, value, color }) => (
                       <div key={label} className="bg-surface rounded-lg p-3 text-center">
                         <div className={`text-lg font-bold num ${color ?? 'text-gray-100'}`}>{value}</div>
@@ -212,7 +212,6 @@ function CoinDetailModal({
                     ))}
                   </div>
                   {costSummary(result) && <p className="text-xs text-gray-500 mb-1">{costSummary(result)}</p>}
-                  <div className="mb-3"><UsdLine stats={result.usd} pctEv={modalNet?.expectedValuePct} /></div>
                   <div className="space-y-1.5 max-h-60 overflow-y-auto">
                     <p className="text-xs text-gray-500 mb-2">개별 거래 내역</p>
                     {result.trades.map((t, i) => (
@@ -291,7 +290,8 @@ function ValidationPanel({ result, loading, progress, conditions, trade, side }:
   // 승률·EV·평균은 순손익(펀딩피·수수료 반영) 기준 — 옛 응답이면 가격 기준으로 폴백
   const nv  = netStatsOf(result);
   const rnv = result.recentNet ?? { winRate: result.recentWinRate, avgProfitPct: result.recentAvgProfitPct, avgLossPct: result.recentAvgLossPct, expectedValuePct: result.recentExpectedValuePct };
-  const isPositiveEV = nv.expectedValuePct > 0;
+  // 판정은 금액 기준 EV로 — % 평균은 그리드 체결 후 손절의 무게를 과소평가해 실제로는 손실인 전략도 플러스로 나옴
+  const isPositiveEV = headlineEv(result.usd, nv.expectedValuePct) > 0;
   const winPct = (nv.winRate * 100).toFixed(1);
   const netWins = Math.round(nv.winRate * result.totalSignals);
 
@@ -321,7 +321,7 @@ function ValidationPanel({ result, loading, progress, conditions, trade, side }:
             </p>
           </div>
           <span className={`text-xs font-bold px-2 py-1 rounded-full flex-shrink-0 ${isPositiveEV ? 'bg-up/20 text-up' : 'bg-down/20 text-down'}`}>
-            {isPositiveEV ? '전략 유효' : '재검토 필요'}
+            {isPositiveEV ? '이 기간 수익' : '이 기간 손실'}
           </span>
         </div>
         {(result.coinsFailed ?? 0) > 0 && (
@@ -338,45 +338,25 @@ function ValidationPanel({ result, loading, progress, conditions, trade, side }:
         <div className="mb-1">
           <div className="text-xs text-gray-500 mb-1">전체 기간 ({intervalToPeriodLabel(result.interval)} · {result.totalSignals}건)</div>
           <div className="text-xs text-gray-600 mb-2">※ 상장폐지 코인 포함 — 최근 62일에 신호 없으면 현재 비활성</div>
-          <div className="grid grid-cols-2 gap-2">
-            <div className="bg-surface rounded-lg p-3 text-center">
-              <div className={`text-lg font-bold num ${nv.winRate >= 0.5 ? 'text-up' : 'text-down'}`}>{winPct}%</div>
-              <div className="text-xs text-gray-500 mt-0.5">승률</div>
-            </div>
-            <div className="bg-surface rounded-lg p-3 text-center">
-              <div className={`text-lg font-bold num ${isPositiveEV ? 'text-up' : 'text-down'}`}>
-                {nv.expectedValuePct >= 0 ? '+' : ''}{nv.expectedValuePct.toFixed(2)}%
-              </div>
-              <div className="text-xs text-gray-500 mt-0.5">{nv.isNet ? '순손익 EV' : '기댓값 EV'}</div>
-            </div>
-          </div>
+          <MoneyEv stats={result.usd} pctEv={nv.expectedValuePct} isNet={nv.isNet} />
+          <p className="text-xs text-gray-500 mt-2 mb-3">
+            이 기간의 결과일 뿐입니다. 기간이 짧으면 시장 분위기에 따라 플러스와 마이너스가 쉽게 바뀝니다.
+          </p>
         </div>
 
         {/* 최근 62일 통계 */}
         {result.recentTotalSignals !== undefined && (() => {
           const rWinPct = (rnv.winRate * 100).toFixed(1);
-          const rIsPositiveEV = rnv.expectedValuePct > 0;
           return (
             <div className="mb-4">
               <div className="text-xs text-gray-500 mb-2">
                 최근 62일
                 {result.recentTotalSignals > 0
-                  ? ` · ${result.recentTotalSignals}건 · 약 ${(62 / result.recentTotalSignals).toFixed(1)}일당 한 번`
+                  ? ` · ${result.recentTotalSignals}건 · 약 ${(62 / result.recentTotalSignals).toFixed(1)}일당 한 번 · 승률 ${rWinPct}%`
                   : ' · 신호 없음'}
               </div>
               {result.recentTotalSignals > 0 ? (
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="bg-surface rounded-lg p-3 text-center">
-                    <div className={`text-lg font-bold num ${rnv.winRate >= 0.5 ? 'text-up' : 'text-down'}`}>{rWinPct}%</div>
-                    <div className="text-xs text-gray-500 mt-0.5">승률</div>
-                  </div>
-                  <div className="bg-surface rounded-lg p-3 text-center">
-                    <div className={`text-lg font-bold num ${rIsPositiveEV ? 'text-up' : 'text-down'}`}>
-                      {rnv.expectedValuePct >= 0 ? '+' : ''}{rnv.expectedValuePct.toFixed(2)}%
-                    </div>
-                    <div className="text-xs text-gray-500 mt-0.5">{nv.isNet ? '순손익 EV' : '기댓값 EV'}</div>
-                  </div>
-                </div>
+                <MoneyEv stats={result.recentUsd} pctEv={rnv.expectedValuePct} isNet={nv.isNet} />
               ) : (
                 <div className="text-xs text-gray-600 bg-surface rounded-lg p-3">최근 62일 내 신호 없음 (상장폐지 또는 조건 미충족)</div>
               )}
@@ -400,10 +380,6 @@ function ValidationPanel({ result, loading, progress, conditions, trade, side }:
             승률·평균·EV는 펀딩피·수수료(시장가 0.05%)·체결 밀림(진입 0.1%, 익절·손절 0.5% — 실거래 측정값)을 뺀 순손익 기준 · {costSummary(result)}
           </p>
         )}
-        <div className="-mt-3 mb-4 space-y-0.5">
-          <UsdLine stats={result.usd} pctEv={nv.expectedValuePct} />
-          <UsdLine stats={result.recentUsd} label="최근 2개월 금액 기준" />
-        </div>
         <button onClick={() => setShowPerCoin(v => !v)} className="text-xs text-accent hover:underline flex items-center gap-1">
           {showPerCoin ? '▲' : '▼'} 코인별 신호 상세 ({result.coinsWithSignal}개 코인)
           <span className="text-gray-500">· 클릭하면 상세 백테스트</span>

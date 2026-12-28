@@ -5,7 +5,7 @@ import { runBacktest } from '../utils/api';
 import { BacktestResult } from '../types';
 import { fmtDate } from '../utils/datetime';
 import { netStatsOf, costSummary } from '../utils/netPnl';
-import UsdLine from './UsdLine';
+import MoneyEv, { headlineEv } from './MoneyEv';
 import {
   LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer,
   ReferenceLine, CartesianGrid
@@ -92,6 +92,8 @@ export default function Backtest() {
 
   // 승률·평균·EV는 순손익(펀딩피·수수료 반영) 기준 — 스토어에 남은 옛 결과면 가격 기준으로 폴백
   const nb = backtestResult ? netStatsOf(backtestResult) : null;
+  // 판정은 금액 기준 EV로 (그리드로 커진 증거금의 손실까지 반영)
+  const evHead = backtestResult && nb ? headlineEv(backtestResult.usd, nb.expectedValuePct) : 0;
 
   return (
     <div className="space-y-6">
@@ -235,15 +237,14 @@ export default function Backtest() {
               이 전략 조건이 {backtestResult.symbol}에서 과거 {backtestResult.totalTrades}번 발생했고,
               그 중 {Math.round(nb.winRate * backtestResult.totalTrades)}번 {nb.isNet ? '순손익 기준으로 ' : ''}수익이 났습니다.
             </p>
-            <div className="grid grid-cols-3 md:grid-cols-6 gap-4 text-center">
+            <div className="mb-4"><MoneyEv stats={backtestResult.usd} pctEv={nb.expectedValuePct} isNet={nb.isNet} /></div>
+            <div className="grid grid-cols-3 md:grid-cols-5 gap-4 text-center">
               {[
                 { label: '총 신호',   value: `${backtestResult.totalTrades}회` },
                 { label: '승률',      value: `${(nb.winRate * 100).toFixed(1)}%`,
                   color: nb.winRate >= 0.5 ? 'text-up' : 'text-down' },
                 { label: '평균 수익', value: `+${nb.avgProfitPct.toFixed(1)}%`, color: 'text-up' },
                 { label: '평균 손실', value: `-${nb.avgLossPct.toFixed(1)}%`,   color: 'text-down' },
-                { label: nb.isNet ? '순손익 EV' : '기댓값 EV', value: `${nb.expectedValuePct >= 0 ? '+' : ''}${nb.expectedValuePct.toFixed(2)}%`,
-                  color: nb.expectedValuePct >= 0 ? 'text-up' : 'text-down' },
                 { label: '최대 낙폭', value: `-${backtestResult.maxDrawdownPct.toFixed(1)}%`, color: 'text-down' },
               ].map(({ label, value, color }) => (
                 <div key={label} className="bg-surface rounded-lg p-3">
@@ -258,18 +259,17 @@ export default function Backtest() {
                 승률·평균·EV는 펀딩피·수수료(시장가 0.05%)·체결 밀림(진입 0.1%, 익절·손절 0.5% — 실거래 측정값)을 뺀 순손익 기준 · {costSummary(backtestResult)}
               </p>
             )}
-            <div className="mt-1"><UsdLine stats={backtestResult.usd} pctEv={nb.expectedValuePct} /></div>
             <div className={`mt-5 p-4 rounded-lg border text-sm ${
-              nb.expectedValuePct > 0
+              evHead > 0
                 ? 'bg-up/8 border-up/25 text-up'
                 : 'bg-down/8 border-down/25 text-down'
             }`}>
               <strong>베이지안 해석:</strong>{' '}
               조건 충족 {backtestResult.totalTrades}번 중 {Math.round(nb.winRate * backtestResult.totalTrades)}번 수익 ({(nb.winRate * 100).toFixed(1)}% 승률).
-              거래당 기대 {nb.isNet ? '순손익' : '손익'} <span className="font-bold">{nb.expectedValuePct >= 0 ? '+' : ''}{nb.expectedValuePct.toFixed(2)}%</span>.{' '}
-              {nb.expectedValuePct > 2 ? '전략 유효. 실거래 가능.'
-                : nb.expectedValuePct > 0 ? (nb.isNet ? '소폭 양수. 표본 수·슬리피지 감안 후 재검토.' : '소폭 양수. 수수료 감안 후 재검토.')
-                : '이 코인에서는 손실 기대. 조건 재조정 필요.'}
+              거래당 기대 {nb.isNet ? '순손익' : '손익'} <span className="font-bold">{evHead >= 0 ? '+' : ''}{evHead.toFixed(2)}%</span> (진입금 대비).{' '}
+              {evHead > 0
+                ? '이 코인에서는 이 기간에 수익이었습니다. 코인 하나의 결과라 표본이 적으니, 실거래 판단은 전체 코인 검증으로 하세요.'
+                : '이 코인에서는 이 기간에 손실이었습니다.'}
             </div>
           </div>
 

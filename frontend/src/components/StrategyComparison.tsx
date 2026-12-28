@@ -12,6 +12,7 @@ interface Row {
   actual: number | null;
   fmt: (v: number) => string;
   higherIsBetter: boolean;
+  main?: boolean;  // 핵심 지표 — 크게 표시
 }
 
 function fmtPct(v: number) { return `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`; }
@@ -64,17 +65,17 @@ export default function StrategyComparison() {
   const useNet = !!actual?.liveExtra && !!btNet?.isNet;
   const bt = backtest && btNet ? (useNet ? btNet : backtest) : null;
   const rows: Row[] | null = (bt && backtest && actual) ? [
+    // 금액 기준 EV: 거래당 평균 순손익 ÷ 진입금 — 그리드로 커진 증거금의 손절 손실까지 반영한 실제 돈 기준이라 맨 위에 크게
+    ...(backtest.usd && actual.actualUsd ? [
+      { label: '금액 기준 EV (진입금 대비)', backtest: backtest.usd.evOnBasePct, actual: actual.actualUsd.evOnBasePct, fmt: fmtPct, higherIsBetter: true, main: true },
+    ] : []),
     { label: '승률', backtest: bt.winRate * 100, actual: actual.actual.winRate * 100, fmt: v => `${v.toFixed(1)}%`, higherIsBetter: true },
     { label: '평균 수익', backtest: bt.avgProfitPct, actual: actual.actual.avgProfitPct, fmt: fmtPct, higherIsBetter: true },
     { label: '평균 손실', backtest: bt.avgLossPct, actual: actual.actual.avgLossPct, fmt: v => `-${v.toFixed(2)}%`, higherIsBetter: false },
-    { label: useNet ? '기댓값 (EV, 순손익)' : '기댓값 (EV)', backtest: bt.expectedValuePct, actual: actual.actual.expectedValuePct, fmt: fmtPct, higherIsBetter: true },
+    { label: useNet ? '거래별 % 평균 (참고, 순손익)' : '거래별 % 평균 (참고)', backtest: bt.expectedValuePct, actual: actual.actual.expectedValuePct, fmt: fmtPct, higherIsBetter: true },
     // 실거래: 비용 제외한 가격 기준 EV도 참고로 표시 — 차이 중 얼마가 비용 모델 오차 때문인지 구분용
     ...(useNet && actual.liveExtra ? [
-      { label: '└ 가격 기준 EV', backtest: backtest.expectedValuePct, actual: actual.liveExtra.gross.expectedValuePct, fmt: fmtPct, higherIsBetter: true },
-    ] : []),
-    // 금액 기준 EV: 거래당 평균 순손익 ÷ 진입금 — 그리드로 커진 증거금의 손절 손실까지 반영한 실제 돈 기준
-    ...(backtest.usd && actual.actualUsd ? [
-      { label: '금액 기준 EV (진입금 대비)', backtest: backtest.usd.evOnBasePct, actual: actual.actualUsd.evOnBasePct, fmt: fmtPct, higherIsBetter: true },
+      { label: '└ 비용 빼기 전', backtest: backtest.expectedValuePct, actual: actual.liveExtra.gross.expectedValuePct, fmt: fmtPct, higherIsBetter: true },
     ] : []),
   ] : null;
 
@@ -155,10 +156,10 @@ export default function StrategyComparison() {
                 const diff = (r.actual ?? 0) - (r.backtest ?? 0);
                 const diffGood = r.higherIsBetter ? diff >= 0 : diff <= 0;
                 return (
-                  <tr key={r.label} className="border-b border-border/40">
-                    <td className="py-2 pr-3 text-gray-400">{r.label}</td>
-                    <td className="py-2 pr-3 text-gray-300 num">{r.fmt(r.backtest ?? 0)}</td>
-                    <td className="py-2 pr-3 text-gray-100 num font-semibold">{r.fmt(r.actual ?? 0)}</td>
+                  <tr key={r.label} className={`border-b border-border/40 ${r.main ? 'bg-accent/5' : ''}`}>
+                    <td className={`py-2 pr-3 ${r.main ? 'text-gray-100 font-semibold' : 'text-gray-400'}`}>{r.label}</td>
+                    <td className={`py-2 pr-3 num ${r.main ? `text-xl font-bold ${(r.backtest ?? 0) > 0 ? 'text-up' : 'text-down'}` : 'text-gray-300'}`}>{r.fmt(r.backtest ?? 0)}</td>
+                    <td className={`py-2 pr-3 num ${r.main ? `text-xl font-bold ${(r.actual ?? 0) > 0 ? 'text-up' : 'text-down'}` : 'text-gray-100 font-semibold'}`}>{r.fmt(r.actual ?? 0)}</td>
                     <td className={`py-2 num ${diffGood ? 'text-up' : 'text-down'}`}>
                       {diff >= 0 ? '+' : ''}{diff.toFixed(2)}%p
                     </td>
