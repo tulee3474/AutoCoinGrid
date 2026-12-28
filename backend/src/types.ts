@@ -81,7 +81,7 @@ export interface BacktestTrade {
   avgEntryPrice: number;
   pnlPct: number;
   pnlUsdt: number;
-  exitReason: 'takeProfit' | 'stopLoss' | 'timeout';
+  exitReason: 'takeProfit' | 'stopLoss' | 'timeout' | 'rsiOverheat';   // rsiOverheat = 그리드 도달 시 RSI 과열로 전체 청산
   gridsFilled: number;
   // 순손익 (펀딩피·수수료 반영) — pnlPct와 같은 기준(투입 증거금 합계 대비 %)
   commissionUsdt: number;        // 음수 (진입·그리드·청산 전부 시장가 수수료)

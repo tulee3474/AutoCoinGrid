@@ -7,7 +7,7 @@ import { fmtDateTime } from '../utils/datetime';
 
 const pct = (v: number, d = 1) => `${v >= 0 ? '+' : ''}${v.toFixed(d)}%`;
 const price = (v: number | null) => (v === null ? '-' : v.toPrecision(5));
-const EXIT_LABEL: Record<string, string> = { takeProfit: '익절', stopLoss: '손절', timeout: '시간 만료' };
+const EXIT_LABEL: Record<string, string> = { takeProfit: '익절', stopLoss: '손절', timeout: '시간 만료', rsiOverheat: 'RSI 과열 청산' };
 
 type Target = 'all' | 'paper' | 'live';
 type Verdict = 'all' | 'block' | 'pass' | 'wrong';

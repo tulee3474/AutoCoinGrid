@@ -311,6 +311,32 @@ export class BinanceService {
   }
 
   // 장기 구간 캔들 (startTime ~ 현재) — 1500개씩 여러 페이지, weight 예산 안에서 받음. 캐시하지 않음(메모리 보호)
+  // endTime까지의 캔들 limit개 (백테스트의 그리드 도달 시점 RSI 확인용 — 과거 구간이라 값이 안 바뀌므로 캐시).
+  // 실패는 throw: 조용히 넘기면 RSI 청산이 빠진 결과가 정상 결과처럼 섞임
+  private static windowCache = new Map<string, Kline[]>();
+  async getFuturesKlinesWindow(symbol: string, interval: string, endTime: number, limit: number): Promise<Kline[]> {
+    const key = `${symbol}|${interval}|${endTime}|${limit}`;
+    const hit = BinanceService.windowCache.get(key);
+    if (hit) return hit;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await acquireFuturesWeight(klinesWeight(limit));
+        const { data } = await this.futuresClient.get('/fapi/v1/klines', { params: { symbol, interval, endTime, limit } });
+        const rows: Kline[] = data.map((k: any[]) => ({
+          openTime: k[0], open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5], closeTime: k[6], takerBuyVolume: +k[9]
+        }));
+        if (endTime < Date.now()) {
+          if (BinanceService.windowCache.size >= 3000) BinanceService.windowCache.delete(BinanceService.windowCache.keys().next().value!);
+          BinanceService.windowCache.set(key, rows);
+        }
+        return rows;
+      } catch (e: any) {
+        const throttled = e.response?.status === 429 || /일시 제한|IP 차단/.test(e.message ?? '');
+        if (!throttled || attempt >= 2) throw e;
+      }
+    }
+  }
+
   // endTime 지정 시 그 시각까지만 (실거래 표본 입력값 복원처럼 과거 일부 구간만 필요할 때)
   async getFuturesKlinesRange(symbol: string, interval: string, startTime: number, endTime?: number): Promise<Kline[]> {
     const out: Kline[] = [];

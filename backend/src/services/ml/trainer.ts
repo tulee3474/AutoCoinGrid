@@ -7,7 +7,8 @@ import {
   computeFeatures, fundingRateAt, FEATURE_NAMES, FEATURE_LABELS, BREADTH_IDX, breadthKey, breadthOf, Breadth, selectCandidateTickers,
 } from './features';
 import { forgetModel } from './filter';
-import { FEATURE_VER, strategyHash } from './version';
+import { FEATURE_VER, strategyHash, SIM_VER, simOutdated } from './version';
+import { walkForward, walkForwardIssues, purge, WalkForward, WF_FOLDS } from './validation';
 import { liveNetPct } from './liveNet';
 export { liveNetPct };
 export { FEATURE_VER, strategyHash };
@@ -61,7 +62,9 @@ export interface MlFilterState {
     auc: number;
     baseline: { trades: number; stats: PnlStats; sumPct: number; sumBasePct?: number; evBasePct?: number };
     table: ThresholdRow[];
-    recommended: number | null;   // null = 필터를 써도 검증 구간 성과가 나아지지 않음
+    recommended: number | null;   // null = 검증을 통과하지 못함 (이유는 issues)
+    walkForward?: WalkForward | null;   // 시기별 반복 검증 (없으면 도입 전 모델 — 추천을 신뢰할 수 없음)
+    issues?: string[];            // 추천하지 않는 이유
     importance: { name: string; label: string; pct: number }[];
     coins: number;
     coinsFailed: number;
@@ -96,6 +99,7 @@ export interface MlDataState {
   includeDecisions?: boolean;
   target?: MlTarget;
   searchMode?: 'quick' | 'thorough';
+  simVer?: number;             // 표본을 만든 백테스트 규칙 버전 (version.ts SIM_VER)
   marginVer?: number;          // 표본에 증거금 배수(marginMult)가 들어간 버전 — 없으면 다시 수집
   featureVer?: string;         // 표본 입력값 정의 버전 — 바뀌면 처음부터 다시 수집
   autoUpdate: boolean;         // 주기적으로 새 데이터 추가 + 재학습
@@ -129,6 +133,7 @@ export interface MlJob {
 export const MIN_SAMPLES = 80;
 export const MIN_AUC = 0.55;
 const DAY = 86_400_000;
+const FLOW_IDX = (['oi_chg_4h', 'oi_chg_24h', 'ls_ratio', 'ls_chg_24h'] as const).map(n => FEATURE_NAMES.indexOf(n));
 const WARMUP = 9 * DAY;          // 입력값 계산에 최대 7일(168h) 과거 + 백테스트 포지션 상태 워밍업
 const MAX_CURSOR_LAG = 30 * DAY; // 안 끝난 거래 때문에 수집 시작점이 무한정 뒤에 머물지 않도록
 const MINS: Record<string, number> = { '15m': 15, '30m': 30, '1h': 60, '4h': 240, '1d': 1440 };
@@ -186,18 +191,27 @@ async function runTraining(userId: string, strategyId: string, opts: TrainOption
   await prisma.mlSample.deleteMany({ where: { strategyId, source: 'live', featureVer: { not: FEATURE_VER } } });
   // 증거금 배수 도입 전 표본은 금액 기준 계산이 틀리므로 다시 수집 (실거래 표본은 다시 변환)
   if (!data || data.marginVer !== 1) await prisma.mlSample.deleteMany({ where: { strategyId, source: 'live' } });
-  if (opts.reset || !data || data.configHash !== hash || data.featureVer !== FEATURE_VER || data.marginVer !== 1) {
+  let carry: Map<string, (number | null)[]> | undefined;
+  if (opts.reset || !data || data.configHash !== hash || data.featureVer !== FEATURE_VER || data.marginVer !== 1 || simOutdated(data.simVer, trade)) {
+    // 미결제약정·롱숏비율은 최근 30일만 다시 받을 수 있음 → 그동안 모아둔 값은 새 표본에 이어 붙임
+    // (시장 데이터라 전략 설정과 무관. 사용자가 직접 '처음부터 다시 수집'을 고른 경우엔 옛 값을 쓰지 않음)
+    if (!opts.reset) {
+      const old = await prisma.mlSample.findMany({
+        where: { strategyId, source: 'backtest', featureVer: FEATURE_VER }, select: { symbol: true, entryTime: true, features: true },
+      });
+      carry = new Map(old.map(r => [`${r.symbol}|${r.entryTime.getTime()}`, r.features as (number | null)[]]));
+    }
     await prisma.mlSample.deleteMany({ where: { strategyId, source: 'backtest' } });
     const from = runStart - opts.days * DAY;
     data = await saveData(strategyId, {
-      configHash: hash, featureVer: FEATURE_VER, marginVer: 1, collectedFrom: from, collectedUntil: from, lastCollect: undefined,
+      configHash: hash, featureVer: FEATURE_VER, marginVer: 1, simVer: SIM_VER, collectedFrom: from, collectedUntil: from, lastCollect: undefined,
       includeLive: opts.includeLive, includeDecisions: opts.includeDecisions, liveWeight: opts.liveWeight, target: opts.target, searchMode: opts.searchMode,
     });
   } else {
     data = await saveData(strategyId, { includeLive: opts.includeLive, includeDecisions: opts.includeDecisions, liveWeight: opts.liveWeight, target: opts.target, searchMode: opts.searchMode });
   }
   if (runStart - data.collectedUntil > 3_600_000) {
-    const r = await collectBacktestSamples(strategyId, conditions, trade, side, hash, data.collectedUntil, runStart, job);
+    const r = await collectBacktestSamples(strategyId, conditions, trade, side, hash, data.collectedUntil, runStart, job, carry);
     // 수집 진행분은 학습 성공 여부와 무관하게 바로 저장 (다음 번엔 여기서부터)
     data = await saveData(strategyId, { collectedUntil: r.cursor, lastCollect: { at: runStart, coins: r.coins, failed: r.failed, added: r.added } });
   }
@@ -216,14 +230,14 @@ async function runTraining(userId: string, strategyId: string, opts: TrainOption
   const passed = state.metrics.recommended !== null;
   if (opts.mode === 'auto' && prev && (prev.applyPaper || prev.applyLive) && !passed) {
     // 자동 업데이트에서 새 모델이 검증 미달 → 사용 중인 기존 모델 유지 (데이터는 누적됨)
-    await saveData(strategyId, { lastAuto: { at: Date.now(), ok: false, message: `새 모델 검증 미달(AUC ${state.metrics.auc}) — 기존 모델 유지` } });
+    await saveData(strategyId, { lastAuto: { at: Date.now(), ok: false, message: `새 모델 검증 미달 — 기존 모델 유지 (${state.metrics.issues?.[0] ?? `AUC ${state.metrics.auc}`})` } });
   } else {
     state.applyPaper = !!prev?.applyPaper && passed;
     state.applyLive  = !!prev?.applyLive  && passed;
     await saveFilterState(strategyId, state);
     if (opts.mode === 'auto') {
       await saveData(strategyId, {
-        lastAuto: { at: Date.now(), ok: true, message: passed ? `재학습 완료 — 기준 ${(state.threshold * 100).toFixed(1)}%` : `재학습 완료 — 추천 기준 없음 (AUC ${state.metrics.auc})` },
+        lastAuto: { at: Date.now(), ok: true, message: passed ? `재학습 완료 — 기준 ${(state.threshold * 100).toFixed(1)}%` : `재학습 완료 — 추천 기준 없음 (${state.metrics.issues?.[0] ?? `AUC ${state.metrics.auc}`})` },
       });
     }
   }
@@ -285,7 +299,7 @@ async function fetchFlowSeries(sym: string, entryTimes: number[], until: number)
 // ── 백테스트 표본 수집: [fromT, 지금) 구간에 진입한 "끝난" 거래만 저장 ───────
 async function collectBacktestSamples(
   strategyId: string, conditions: StrategyConditions, trade: TradeConfig, side: Side, configHash: string,
-  fromT: number, runStart: number, job: MlJob
+  fromT: number, runStart: number, job: MlJob, carry?: Map<string, (number | null)[]>
 ): Promise<{ cursor: number; coins: number; failed: number; added: number }> {
   const interval = conditions.rsi?.timeframe || '1h';
   const { coins, onboardDates } = await selectCoins(conditions);
@@ -363,6 +377,8 @@ async function collectBacktestSamples(
     const b = breadth.get(breadthKey(rowT[i]));
     r.features[BREADTH_IDX.med] = b?.med ?? NaN;
     r.features[BREADTH_IDX.frac] = b?.frac ?? NaN;
+    const old = carry?.get(`${r.symbol}|${rowT[i]}`);
+    if (old) for (const f of FLOW_IDX) if (Number.isNaN(r.features[f]) && old[f] != null) r.features[f] = old[f];
     r.features = toJsonFeatures(r.features);
   });
   const hours = [...rets24.keys()];
@@ -522,7 +538,7 @@ async function searchParams(tr: Sample[], mode: 'quick' | 'thorough', job: MlJob
 }
 
 // ── 누적 표본으로 학습·검증 ─────────────────────────────────────
-interface Sample { x: number[]; y: number; pnl: number; t: number; w: number; live: boolean; mult: number }   // mult = 증거금 ÷ 기본 진입금
+interface Sample { x: number[]; y: number; pnl: number; t: number; w: number; live: boolean; mult: number; end: number }   // mult = 증거금 ÷ 기본 진입금, end = 결과가 확정된 시각
 
 async function trainFromSamples(
   strategyId: string, configHash: string, opts: TrainOptions, interval: string, job: MlJob, data: MlDataState
@@ -534,14 +550,14 @@ async function trainFromSamples(
       strategyId, featureVer: FEATURE_VER,
       OR: [{ source: 'backtest', configHash }, ...(opts.includeLive ? [{ source: 'live' }] : [])],
     },
-    select: { source: true, symbol: true, entryTime: true, features: true, netPnlPct: true, marginMult: true },
+    select: { source: true, symbol: true, entryTime: true, exitTime: true, features: true, netPnlPct: true, marginMult: true },
   });
 
   // AI 판정 기록: 채점 완료 + 지금과 같은 입력값 정의·전략 설정으로 판정한 것만
   const decs = opts.includeDecisions
     ? await prisma.mlDecision.findMany({
         where: { strategyId, evalStatus: 'done', skipReason: null, featureVer: FEATURE_VER, configHash },
-        select: { symbol: true, decidedAt: true, features: true, simNetPnlPct: true, simGrids: true },
+        select: { symbol: true, decidedAt: true, features: true, simNetPnlPct: true, simGrids: true, simExitTime: true },
       })
     : [];
 
@@ -561,27 +577,27 @@ async function trainFromSamples(
     return m;
   };
   const liveRows = bySym(raw.filter(r => r.source === 'live').map(r => ({ ...r, x: fromJsonFeatures(r.features), rt: false })), r => r.entryTime.getTime());
-  const decOnly: { symbol: string; t: number; x: number[]; pnl: number; mult: number }[] = [];
+  const decOnly: { symbol: string; t: number; x: number[]; pnl: number; mult: number; end: number }[] = [];
   let liveRealtime = 0;
   for (const d of decs) {
     if (d.simNetPnlPct === null) continue;
     const t = d.decidedAt.getTime();
     const lv = near(liveRows.get(d.symbol), t) as any;
     if (lv && !lv.rt) { lv.x = fromJsonFeatures(d.features); lv.rt = true; liveRealtime++; continue; }
-    decOnly.push({ symbol: d.symbol, t, x: fromJsonFeatures(d.features), pnl: d.simNetPnlPct, mult: 1 + (d.simGrids ?? 0) });
+    decOnly.push({ symbol: d.symbol, t, x: fromJsonFeatures(d.features), pnl: d.simNetPnlPct, mult: 1 + (d.simGrids ?? 0), end: (d.simExitTime ?? d.decidedAt).getTime() });
   }
   const decBySym = bySym(decOnly, r => r.t);
 
   let liveReplaced = 0, decisionReplaced = 0;
   const samples: Sample[] = [];
-  for (const list of liveRows.values()) for (const r of list) samples.push({ x: r.x, y: 0, pnl: r.netPnlPct, t: r.t, w: opts.liveWeight, live: true, mult: r.marginMult });
-  for (const d of decOnly) samples.push({ x: d.x, y: 0, pnl: d.pnl, t: d.t, w: 1, live: false, mult: d.mult });
+  for (const list of liveRows.values()) for (const r of list) samples.push({ x: r.x, y: 0, pnl: r.netPnlPct, t: r.t, w: opts.liveWeight, live: true, mult: r.marginMult, end: r.exitTime.getTime() });
+  for (const d of decOnly) samples.push({ x: d.x, y: 0, pnl: d.pnl, t: d.t, w: 1, live: false, mult: d.mult, end: d.end });
   for (const r of raw) {
     if (r.source !== 'backtest') continue;
     const t = r.entryTime.getTime();
     if (near(liveRows.get(r.symbol), t)) { liveReplaced++; continue; }
     if (near(decBySym.get(r.symbol), t)) { decisionReplaced++; continue; }
-    samples.push({ x: fromJsonFeatures(r.features), y: 0, pnl: r.netPnlPct, t, w: 1, live: false, mult: r.marginMult });
+    samples.push({ x: fromJsonFeatures(r.features), y: 0, pnl: r.netPnlPct, t, w: 1, live: false, mult: r.marginMult, end: r.exitTime.getTime() });
   }
 
   if (samples.length < MIN_SAMPLES) {
@@ -610,7 +626,8 @@ async function trainFromSamples(
   // 시간순 분할 — 미래 데이터로 과거를 맞히는 착시(look-ahead) 방지
   samples.sort((a, b) => a.t - b.t);
   const cut = Math.floor(samples.length * 0.7);
-  const tr = samples.slice(0, cut), te = samples.slice(cut);
+  // 검증 구간이 시작될 때 아직 안 끝난 거래는 학습에서 제외 (결과에 검증 구간의 가격이 들어 있음)
+  const te = samples.slice(cut), tr = purge(samples.slice(0, cut), te[0].t);
 
   // 파라미터 탐색: 학습 구간(tr) 안에서만 — 최종 검증 구간(te)은 건드리지 않음
   const { params, search } = await searchParams(tr, opts.searchMode, job);
@@ -647,10 +664,18 @@ async function trainFromSamples(
     });
   }
   // 추천: 검증 구간 "금액 기준" 순손익 합이 가장 큰 기준 (% 합은 그리드로 커진 손절 손실을 과소평가).
-  // 단, 모델 구분력(AUC)이 0.55 이상이고 기준선(필터 없음)보다 나을 때만 — AUC가 0.5 근처면 표의 개선은 우연일 가능성이 큼
   const testAuc = auc(pTest, yTest);
   const best = table.reduce<ThresholdRow | null>((b, r) => (!b || r.sumBasePct! > b.sumBasePct! ? r : b), null);
-  const recommended = best && best.sumBasePct! > baseline.sumBasePct && testAuc >= MIN_AUC ? best.threshold : null;
+
+  // 최근 한 구간이 좋아 보여도 운일 수 있음 → 시기별 반복 검증까지 통과해야 추천
+  job.phase = '시기별 반복 검증';
+  job.total = WF_FOLDS;
+  const wf = await walkForward(samples, d => { job.done = d; });
+  const issues: string[] = [];
+  if (testAuc < MIN_AUC) issues.push(`최근 구간 AUC ${testAuc.toFixed(2)} — 기준 ${MIN_AUC} 미만`);
+  if (!best || best.sumBasePct! <= baseline.sumBasePct) issues.push(`어떤 기준으로 걸러도 '필터 없음'보다 금액 합이 낫지 않음`);
+  issues.push(...walkForwardIssues(wf));
+  const recommended = best && issues.length === 0 ? best.threshold : null;
 
   // 검증 구간 중 실거래 표본만 따로 본 AUC (실제 체결 결과에서도 구분이 되는지)
   const liveIdx = te.map((s, i) => (s.live ? i : -1)).filter(i => i >= 0);
@@ -688,7 +713,7 @@ async function trainFromSamples(
       samples: samples.length, trainSamples: tr.length, testSamples: te.length,
       testFrom: te[0].t,
       auc: +testAuc.toFixed(3),
-      baseline, table, recommended, importance,
+      baseline, table, recommended, walkForward: wf, issues, importance,
       coins: data.lastCollect?.coins ?? 0, coinsFailed: data.lastCollect?.failed ?? 0,
       sources: {
         backtest: samples.length - liveCount - decOnly.length, live: liveCount, liveReplaced, liveWeight: opts.liveWeight,
@@ -720,7 +745,9 @@ export function startMlScheduler() {
         if (now - last < (d.autoEveryDays || 7) * DAY) continue;
         console.log(`[ml] 자동 업데이트 시작: ${r.id}`);
         startTraining(r.userId, r.id, {
-          days: 180, reset: false, includeLive: d.includeLive ?? true, includeDecisions: d.includeDecisions ?? true, searchMode: d.searchMode ?? 'quick', liveWeight: d.liveWeight ?? 2, target: d.target ?? 'profit', mode: 'auto',
+          // 처음부터 다시 수집해야 할 때 기존에 모아둔 기간보다 짧아지지 않도록
+          days: d.collectedFrom ? Math.min(365, Math.max(60, Math.round((now - d.collectedFrom) / DAY))) : 180,
+          reset: false, includeLive: d.includeLive ?? true, includeDecisions: d.includeDecisions ?? true, searchMode: d.searchMode ?? 'quick', liveWeight: d.liveWeight ?? 2, target: d.target ?? 'profit', mode: 'auto',
         });
         return;   // 한 번에 하나
       }

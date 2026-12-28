@@ -437,6 +437,9 @@ export interface MlFilterInfo {
     search?: { depth: number; minLeaf: number; lr: number; trees: number; auc: number; subsample?: number; colsample?: number; lambda?: number; aucStd?: number }[];
     searchMode?: 'quick' | 'thorough';
     recommendBasis?: 'usd';
+    // 시기별 반복 검증 (없으면 도입 전 모델)
+    walkForward?: { auc: number; lo: number; hi: number; folds: { from: number; n: number; bad: number; auc: number }[] } | null;
+    issues?: string[];   // 추천하지 않는 이유
     missingPct?: Record<string, number>;
   };
 }
@@ -481,7 +484,7 @@ export interface MlDecisionRow {
   id: string; target: 'paper' | 'live'; symbol: string; side: string; decidedAt: number; price: number;
   prob: number; threshold: number; pass: boolean; mlTarget: MlTarget; lossCutPct: number | null; modelTrainedAt: number;
   evalStatus: 'pending' | 'done' | 'unresolved'; evalAt: number | null;
-  simExitPrice: number | null; simExitTime: number | null; simExitReason: 'takeProfit' | 'stopLoss' | 'timeout' | null;
+  simExitPrice: number | null; simExitTime: number | null; simExitReason: 'takeProfit' | 'stopLoss' | 'timeout' | 'rsiOverheat' | null;
   simGrids: number | null; simNetPnlPct: number | null; simGrossPnlPct: number | null;
   good: boolean | null; correct: boolean | null;
   skipReason: string | null;   // 'holding' = 이미 보유 중이라 어차피 진입 안 했던 판정

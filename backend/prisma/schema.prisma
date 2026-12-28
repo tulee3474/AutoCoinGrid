@@ -256,6 +256,7 @@ model MlDecision {
   skipReason     String?   // null = 정상 판정 / 'holding' = 이미 같은 코인 보유 중이라 어차피 진입 안 했던 판정 (통계·학습·평가 제외)
   evalStatus     String    @default("pending")   // pending | done | unresolved(30일 넘게 결과 확정 불가)
   evalAt         DateTime?
+  evalVer        Int       @default(1)   // 채점에 쓴 백테스트 규칙 버전 (version.ts SIM_VER) — 낮으면 다시 채점
   simExitPrice   Float?
   simExitTime    DateTime?
   simExitReason  String?   // takeProfit | stopLoss | timeout

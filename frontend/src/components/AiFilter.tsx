@@ -73,6 +73,7 @@ export default function AiFilter() {
   const hasData = (data?.backtest.count ?? 0) > 0 && !data?.configChanged && !data?.featureChanged;
   const scoreLabel = (filter?.target ?? 'profit') === 'profit' ? '예상 승률' : '안전 점수';
   const pendingLive = Math.max(0, (data?.liveTradesAvailable ?? 0) - (data?.live.count ?? 0));
+  const oldGate = !!m && m.walkForward === undefined;   // 시기별 반복 검증 도입 전에 학습한 모델
   const hasBase = m?.baseline.sumBasePct !== undefined;   // 금액 기준 열 (이 기능 이후 학습한 모델만)
   const current: MlThresholdRow | undefined = m?.table.find(r => Math.abs(r.threshold - (filter?.threshold ?? -1)) < 1e-6);
 
@@ -157,7 +158,7 @@ export default function AiFilter() {
             : '처음에는 전체 알트코인 장기 백테스트로 학습 데이터를 만들어서 5~15분 걸립니다.'}
           {' '}이 페이지를 닫아도 서버에서 계속 진행됩니다.
           {data?.configChanged && ' 전략 설정이 바뀌어 백테스트 데이터를 새로 수집합니다 (실거래 데이터는 유지).'}
-          {data?.featureChanged && ' 서버 업데이트로 AI 입력 지표가 바뀌어 처음부터 다시 수집합니다.'}
+          {data?.featureChanged && ' 서버 업데이트로 AI 입력 지표 또는 백테스트 규칙이 바뀌어 처음부터 다시 수집합니다.'}
         </p>
         <p className="text-xs text-gray-600">
           {target === 'avoidLossUsd'
@@ -259,7 +260,7 @@ export default function AiFilter() {
                   <button
                     key={key}
                     onClick={() => {
-                      if (key === 'applyLive' && !filter.applyLive && !confirm('실제 거래에 AI 필터를 적용할까요? 가상 지갑에서 먼저 효과를 확인하는 것을 권장합니다.')) return;
+                      if (key === 'applyLive' && !filter.applyLive && !confirm((oldGate || m.recommended === null ? '이 모델은 검증을 통과하지 못했습니다(또는 이전 기준으로만 검증됨). 켜면 좋은 거래를 막을 수 있습니다.\n\n' : '') + '실제 거래에 AI 필터를 적용할까요? 가상 지갑에서 먼저 효과를 확인하는 것을 권장합니다.')) return;
                       run(() => updateMlFilter(strategyId, { [key]: !filter[key] }));
                     }}
                     disabled={busy || filter.outdated}
@@ -283,11 +284,15 @@ export default function AiFilter() {
             {filter.outdated && (
               <p className="text-xs text-down mt-2">⚠ 서버 업데이트로 모델 형식이 바뀌어 이 모델은 사용되지 않습니다. 다시 학습하세요.</p>
             )}
-            {m.recommended === null && (
+            {oldGate ? (
               <p className="text-xs text-warn mt-2">
-                ⚠ 검증 구간에서 필터 효과가 확인되지 않았습니다 (구분력 AUC 0.55 미만이거나 순손익 합이 '필터 없음'보다 낫지 않음).
-                표에서 일부 기준이 좋아 보여도 우연일 가능성이 커서 켜지 않는 것을 권장합니다. 학습 기간을 늘려 다시 학습해볼 수 있습니다.
+                ⚠ 이 모델은 최근 한 구간만 확인하던 이전 기준으로 검증됐습니다. 운으로도 좋은 점수가 나올 수 있어 추천을 표시하지 않습니다. 다시 학습하면 시기별 반복 검증까지 확인합니다.
               </p>
+            ) : m.recommended === null && (
+              <div className="text-xs text-warn mt-2">
+                <p>⚠ 필터 효과가 확인되지 않아 켜지 않는 것을 권장합니다. 표에서 일부 기준이 좋아 보여도 우연일 가능성이 큽니다.</p>
+                {(m.issues ?? []).map(t => <p key={t} className="ml-4">· {t}</p>)}
+              </div>
             )}
           </div>
 
@@ -297,8 +302,23 @@ export default function AiFilter() {
             <p className="text-xs text-gray-500 mb-3">
               앞 {m.trainSamples}건으로 학습한 모델이 그 뒤 거래를 얼마나 잘 걸렀는지입니다 (순손익 기준).
               구분력(AUC) <span className={m.auc >= 0.6 ? 'text-up' : m.auc >= 0.55 ? 'text-gray-300' : 'text-down'}>{m.auc.toFixed(2)}</span>
-              {' '}— 0.5는 동전 던지기, 0.6 이상이면 의미 있는 수준.
+              {' '}— 0.5는 동전 던지기. 한 구간의 값이라 아래 시기별 반복 검증을 함께 보세요.
             </p>
+            {m.walkForward && (
+              <div className="text-xs text-gray-500 mb-3 bg-surface rounded-lg px-3 py-2">
+                <p>
+                  시기별 반복 검증 AUC <span className={m.walkForward.lo > 0.5 ? 'text-up' : 'text-down'}>{m.walkForward.auc.toFixed(2)}</span>
+                  {' '}(오차 범위 {m.walkForward.lo.toFixed(2)}~{m.walkForward.hi.toFixed(2)}) — 오차 범위 전체가 0.5보다 높아야 실제 구분력으로 봅니다.
+                </p>
+                <p className="mt-1 flex flex-wrap gap-x-4 num">
+                  {m.walkForward.folds.map(f => (
+                    <span key={f.from} title={`거래 ${f.n}건 중 나쁜 거래 ${f.bad}건`}>
+                      {fmtDate(f.from)}~ <span className={f.auc > 0.5 ? 'text-gray-300' : 'text-down'}>{f.auc.toFixed(2)}</span>
+                    </span>
+                  ))}
+                </p>
+              </div>
+            )}
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-gray-500 border-b border-border text-left text-xs">
@@ -331,7 +351,7 @@ export default function AiFilter() {
                     <tr key={r.threshold} className={`border-b border-border/40 ${selected ? 'bg-accent/10' : ''}`}>
                       <td className="py-2 pr-3 num text-gray-200">
                         {(r.threshold * 100).toFixed(1)}%
-                        {m.recommended !== null && Math.abs(r.threshold - m.recommended) < 1e-6 && <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-up/15 text-up">추천</span>}
+                        {!oldGate && m.recommended !== null && Math.abs(r.threshold - m.recommended) < 1e-6 && <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-up/15 text-up">추천</span>}
                       </td>
                       <td className="py-2 pr-3 num text-gray-300">{r.keptPct}% <span className="text-gray-600">({r.trades}건)</span></td>
                       <td className="py-2 pr-3 num text-gray-300">{(r.stats.winRate * 100).toFixed(1)}%</td>

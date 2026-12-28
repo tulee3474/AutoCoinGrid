@@ -5,6 +5,7 @@ import { TradeConfig, Side } from '../../types';
 import { resolveReEntryCooldownHours } from '../gridUtils';
 import { auc } from './gbdt';
 import { liveNetPct } from './liveNet';
+import { SIM_VER, simOutdated } from './version';
 
 // ── AI 판정 사후 평가 ──────────────────────────────────────────
 // 판정(통과/차단) 시각·가격에 진입했다고 가정하고, 판정 당시 매매 설정으로 백테스트와 같은 규칙으로 시뮬레이션.
@@ -23,6 +24,11 @@ export function isGood(mlTarget: string, netPnlPct: number, lossCutPct: number |
   return mlTarget === 'avoidLoss' ? netPnlPct > -(lossCutPct ?? 0) : netPnlPct > 0;
 }
 
+const EVAL_SELECT = {
+  id: true, symbol: true, side: true, decidedAt: true, price: true, pass: true,
+  mlTarget: true, lossCutPct: true, interval: true, trade: true,
+} as const;
+
 export async function evaluatePendingDecisions(limit = 100): Promise<{ done: number; unresolved: number; pending: number }> {
   const now = Date.now();
   // 큰 JSON(features)은 제외하고 조회 — 정렬 메모리 문제 방지
@@ -30,16 +36,21 @@ export async function evaluatePendingDecisions(limit = 100): Promise<{ done: num
     where: { evalStatus: 'pending', skipReason: null, decidedAt: { lte: new Date(now - 2 * H) } },
     orderBy: { decidedAt: 'asc' },
     take: limit,
-    select: {
-      id: true, symbol: true, side: true, decidedAt: true, price: true, pass: true,
-      mlTarget: true, lossCutPct: true, interval: true, trade: true,
-    },
+    select: EVAL_SELECT,
   });
+  // 옛 백테스트 규칙(RSI 과열 청산 없음)으로 채점한 판정 중 그리드가 체결된 것 → 결과가 달라질 수 있어 다시 채점.
+  // 다시 채점하는 데 실패하면 기존 결과를 그대로 둠
+  const redo = (await prisma.mlDecision.findMany({
+    where: { evalStatus: 'done', skipReason: null, evalVer: { lt: SIM_VER }, simGrids: { gt: 0 } },
+    orderBy: { decidedAt: 'desc' }, take: 50, select: EVAL_SELECT,
+  })).filter(d => simOutdated(1, d.trade as unknown as TradeConfig));
+  const redoIds = new Set(redo.map(d => d.id));
   let done = 0, unresolved = 0, pending = 0;
-  for (const d of rows) {
+  for (const d of [...rows, ...redo]) {
     const t0 = d.decidedAt.getTime();
     const ivMs = (MINS[d.interval] ?? 60) * 60_000;
     const giveUp = async () => {
+      if (redoIds.has(d.id)) return;
       if (now - t0 < GIVE_UP_MS) { pending++; return; }
       await prisma.mlDecision.update({ where: { id: d.id }, data: { evalStatus: 'unresolved', evalAt: new Date() } });
       unresolved++;
@@ -55,7 +66,7 @@ export async function evaluatePendingDecisions(limit = 100): Promise<{ done: num
       await prisma.mlDecision.update({
         where: { id: d.id },
         data: {
-          evalStatus: 'done', evalAt: new Date(),
+          evalStatus: 'done', evalAt: new Date(), evalVer: SIM_VER,
           simExitPrice: r.exitPrice, simExitTime: new Date(r.exitTime), simExitReason: r.exitReason, simGrids: r.gridsFilled,
           simNetPnlPct: r.netPnlPct, simGrossPnlPct: r.pnlPct,
           good, correct: d.pass ? good : !good,

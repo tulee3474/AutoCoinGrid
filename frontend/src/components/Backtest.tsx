@@ -27,8 +27,8 @@ const LIMIT_OPTIONS = [
 function TradeRow({ trade, idx }: { trade: BacktestResult['trades'][0]; idx: number }) {
   const pct   = trade.netPnlPct ?? trade.pnlPct;   // 순손익 기준 (옛 결과는 가격 기준)
   const isWin = pct > 0;
-  const exitLabel = { takeProfit: '익절', stopLoss: '손절', timeout: '타임아웃' }[trade.exitReason];
-  const exitColor = { takeProfit: 'bg-up/15 text-up', stopLoss: 'bg-down/15 text-down', timeout: 'bg-border text-gray-400' }[trade.exitReason];
+  const exitLabel = { takeProfit: '익절', stopLoss: '손절', timeout: '타임아웃', rsiOverheat: 'RSI 청산' }[trade.exitReason];
+  const exitColor = { takeProfit: 'bg-up/15 text-up', stopLoss: 'bg-down/15 text-down', timeout: 'bg-border text-gray-400', rsiOverheat: 'bg-warn/15 text-warn' }[trade.exitReason];
   return (
     <tr className="border-b border-border/40 text-xs hover:bg-white/3">
       <td className="py-2 text-gray-500 num">{idx + 1}</td>

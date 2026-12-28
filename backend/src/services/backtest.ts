@@ -104,16 +104,35 @@ function checkConditions(
   );
 }
 
+// ── 그리드 도달 시 RSI 과열 청산 (gridRsiSkipThreshold) ──────────
+// 실거래·가상거래와 같은 규칙: 그리드 가격에 닿는 순간 30분봉 60개로 RSI(14)를 계산해, 숏은 기준 이상(롱은 이하)이면
+// 그리드를 채우지 않고 전체 청산. 30분봉은 그리드에 실제로 닿은 거래만 조회 (weight 2)
+const RSI_TF_MS = 30 * 60_000;
+const RSI_CANDLES = 60;
+
+/** 전략 캔들 하나 안에서 gp에 처음 닿은 30분봉을 찾아 그 순간의 RSI로 판정. 청산이면 {time, price}, 아니면 null */
+export function gridRsiExit(k30: Kline[], from: number, gp: number, threshold: number, side: Side): { time: number; price: number } | null {
+  const i = k30.findIndex(k => k.openTime + RSI_TF_MS > from && (side === 'SHORT' ? k.high >= gp : k.low <= gp));
+  if (i < 0) return null;
+  // 갭으로 건너뛰어 시작했으면 시가, 아니면 그리드 가격이 닿은 순간의 가격 (진행 중 캔들의 종가 자리에 넣음)
+  const price = side === 'SHORT' ? Math.max(gp, k30[i].open) : Math.min(gp, k30[i].open);
+  const closes = [...k30.slice(Math.max(0, i - RSI_CANDLES + 1), i).map(k => k.close), price];
+  if (closes.length < 20) return null;   // 실거래도 캔들이 부족하면 판정하지 않음
+  const rsi = calcRSI(closes, 14);
+  return (side === 'SHORT' ? rsi >= threshold : rsi <= threshold) ? { time: k30[i].openTime, price } : null;
+}
+
 // ── 단일 트레이드 시뮬레이션 ──────────────────────────────────
 
-function simulateTrade(
+async function simulateTrade(
   klines: Kline[],
   entryIdx: number,
   trade: TradeConfig,
   interval: string,
   brackets: LeverageBracket[],
-  side: Side
-): { trade: SimTrade; fills: SimFill[] } | null {
+  side: Side,
+  symbol: string
+): Promise<{ trade: SimTrade; fills: SimFill[] } | null> {
   if (entryIdx + 1 >= klines.length) return null;
 
   const entryPrice = klines[entryIdx + 1].open;
@@ -168,10 +187,27 @@ function simulateTrade(
     // 안 하면 SL이 최초 진입가 기준 캡에 고정돼 남은 그리드가 그 캡보다 먼 가격에 있으면
     // 절대 채워질 수 없는 문제가 생겨 실제 동작과 백테스트 결과가 어긋남
     if (filledNow > gridsFilled) {
+      // RSI 과열이면 그리드를 포기하고 그 자리에서 전체 청산 (새로 닿은 레벨마다 순서대로 확인)
+      let rsiExit: { time: number; price: number } | null = null;
+      let fillTo = filledNow;
+      if (trade.gridRsiSkipThreshold != null) {
+        const span = Math.ceil((candle.closeTime - candle.openTime) / RSI_TF_MS) + 1;
+        const k30 = await binance.getFuturesKlinesWindow(symbol, '30m', candle.closeTime, RSI_CANDLES + span);
+        for (let k = gridsFilled; k < filledNow && !rsiExit; k++) {
+          rsiExit = gridRsiExit(k30, candle.openTime, gridPrices[k], trade.gridRsiSkipThreshold, side);
+          if (rsiExit) fillTo = k;
+        }
+      }
       // 그리드는 캔들 도중 체결 — 체결 시각을 캔들 시작으로 두고, 같은 시각의 펀딩은 체결 전으로 취급
-      for (let k = gridsFilled; k < filledNow; k++) fills.push({ time: candle.openTime, qty: fillNotional / gridPrices[k] });
-      gridsFilled     = filledNow;
+      for (let k = gridsFilled; k < fillTo; k++) fills.push({ time: candle.openTime, qty: fillNotional / gridPrices[k] });
+      gridsFilled     = fillTo;
       avgEntryPrice   = calcPdfAvgEntry(entryPrice, gridPrices.slice(0, gridsFilled));
+      if (rsiExit) {
+        exitPrice  = rsiExit.price;
+        exitTime   = Math.max(rsiExit.time, candle.openTime);
+        exitReason = 'rsiOverheat';
+        break;
+      }
       const remainingLevels = gridPrices.length - gridsFilled;
       takeProfitPrice = calcTakeProfitPrice(avgEntryPrice, trade.takeProfitPct, side);
       stopLossPrice   = calcPdfStopLoss(avgEntryPrice, trade.leverage, remainingLevels, trade.gridSpacing, side, gridsFilled + 1);
@@ -275,7 +311,7 @@ export async function simulateEntryAt(
   const brackets = trade.gridEnabled !== false
     ? await binanceMaster.getLeverageBracket(symbol).catch(() => [])
     : [];
-  const sim = simulateTrade(ks, idx - 1, trade, interval, brackets, side);
+  const sim = await simulateTrade(ks, idx - 1, trade, interval, brackets, side, symbol);
   if (!sim) return null;
   const priceAt = (time: number) => {
     const i = Math.min(ks.length - 1, Math.max(0, Math.floor((time - ks[0].openTime) / candleMs)));
@@ -310,7 +346,7 @@ export async function runBacktest(
         if (fundingForFilter === undefined) fundingForFilter = await binance.getFundingRateHistory(symbol, klines[0].openTime, fundingWait);
         if (fundingBlocked(conditions, fundingCostAt(fundingForFilter, klines[i + 1].openTime, side))) { i++; continue; }
       }
-      const sim = simulateTrade(klines, i, trade, interval, brackets, side);
+      const sim = await simulateTrade(klines, i, trade, interval, brackets, side, symbol);
       if (sim) {
         const tradeSim = sim.trade;
         simTrades.push(sim);

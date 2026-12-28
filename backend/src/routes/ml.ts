@@ -4,6 +4,7 @@ import prisma from '../lib/prisma';
 import { Prisma } from '@prisma/client';
 import { startTraining, getJob, strategyHash, MlFilterState, MlDataState, FEATURE_VER } from '../services/ml/trainer';
 import { FEATURE_NAMES } from '../services/ml/features';
+import { simOutdated } from '../services/ml/version';
 import { forgetModel, forgetDecisions } from '../services/ml/filter';
 import { summarizeDecisions, evaluatePendingDecisions, findActualEntries } from '../services/ml/decisionEval';
 import { computeSkew } from '../services/ml/skew';
@@ -48,7 +49,8 @@ async function dataStatus(row: any) {
     live: g('live'),
     liveTradesAvailable: liveTrades,
     configChanged: !!d?.configHash && d.configHash !== strategyHash({ conditions: row.conditions, trade: row.trade, side: row.side }),
-    featureChanged: !!d?.configHash && d.featureVer !== FEATURE_VER,   // 서버 업데이트로 입력값이 바뀜 → 다음 학습 때 처음부터 수집
+    // 서버 업데이트로 입력값 또는 백테스트 규칙이 바뀜 → 다음 학습 때 처음부터 수집
+    featureChanged: !!d?.configHash && (d.featureVer !== FEATURE_VER || simOutdated(d.simVer, row.trade)),
   };
 }
 

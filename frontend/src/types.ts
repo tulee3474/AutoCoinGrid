@@ -111,7 +111,7 @@ export interface BacktestTrade {
   avgEntryPrice: number;
   pnlPct: number;
   pnlUsdt: number;
-  exitReason: 'takeProfit' | 'stopLoss' | 'timeout';
+  exitReason: 'takeProfit' | 'stopLoss' | 'timeout' | 'rsiOverheat';
   gridsFilled: number;
   // 순손익 (펀딩피·수수료 반영) — 이전 버전 결과(스토어에 남은 것)엔 없을 수 있음
   commissionUsdt?: number;
