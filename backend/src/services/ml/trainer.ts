@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import prisma from '../../lib/prisma';
-import { binance, FUTURES_DATA_RETENTION_MS, SeriesRow } from '../binance';
+import { binance, FUTURES_DATA_RETENTION_MS, SeriesRow, runInBackground } from '../binance';
 import { runBacktest, computePnlStats } from '../backtest';
 import { Kline, StrategyConditions, TradeConfig, Side, PnlStats } from '../../types';
 import {
@@ -165,7 +165,7 @@ export function startTraining(userId: string, strategyId: string, opts: TrainOpt
   if (anyRunning()) throw new Error('다른 학습이 진행 중입니다 — 끝난 뒤 다시 시도하세요 (바이낸스 요청 한도 보호)');
   const job: MlJob = { strategyId, status: 'running', phase: '준비 중', done: 0, total: 0, startedAt: Date.now(), mode: opts.mode };
   jobs.set(strategyId, job);
-  runTraining(userId, strategyId, opts, job).catch(async e => {
+  runInBackground(() => runTraining(userId, strategyId, opts, job)).catch(async e => {
     job.status = 'error';
     job.error = e?.message ?? String(e);
     console.error('[ml] 학습 실패', e);

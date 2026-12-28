@@ -21,6 +21,7 @@ export default function StrategyComparison() {
   const [strategyId, setStrategyId] = useState('');
   const [type, setType] = useState<LogType>('live');
   const [loading, setLoading] = useState(false);
+  const [progress, setProgress] = useState('');
   const [error, setError] = useState('');
   const [actual, setActual] = useState<Awaited<ReturnType<typeof getStrategyComparisonActual>> | null>(null);
   const [backtest, setBacktest] = useState<ValidationResult | null>(null);
@@ -38,6 +39,7 @@ export default function StrategyComparison() {
     setError('');
     setActual(null);
     setBacktest(null);
+    setProgress('');
     try {
       const actualResult = await getStrategyComparisonActual(strategyId, type);
       setActual(actualResult);
@@ -45,7 +47,7 @@ export default function StrategyComparison() {
         conditions: actualResult.conditions,
         trade: actualResult.trade,
         side: actualResult.side,
-      });
+      }, (done, total) => setProgress(`${done}/${total}개`));
       setBacktest(backtestResult);
     } catch (e: any) {
       setError(e.response?.data?.error ?? e.message);
@@ -119,7 +121,7 @@ export default function StrategyComparison() {
             disabled={!strategyId || loading}
             className="px-4 py-1.5 rounded-lg text-sm font-medium bg-accent/20 text-accent border border-accent/30 hover:bg-accent/30 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            {loading ? '비교 중... (전체 알트코인 백테스트라 다소 걸림)' : '비교하기'}
+            {loading ? `비교 중... ${progress || '(전체 알트코인 백테스트, 보통 3~10분)'}` : '비교하기'}
           </button>
         </div>
         {error && <p className="text-sm text-down">{error}</p>}

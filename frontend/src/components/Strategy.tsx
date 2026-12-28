@@ -262,9 +262,10 @@ function intervalToPeriodLabel(interval: string): string {
   return `약 ${days}일`;
 }
 
-function ValidationPanel({ result, loading, conditions, trade, side }: {
+function ValidationPanel({ result, loading, progress, conditions, trade, side }: {
   result: ValidationResult | null;
   loading: boolean;
+  progress: { done: number; total: number } | null;
   conditions: StrategyConditions;
   trade: TradeConfig;
   side: Side;
@@ -276,8 +277,11 @@ function ValidationPanel({ result, loading, conditions, trade, side }: {
     return (
       <div className="card text-center py-8">
         <div className="inline-block w-6 h-6 border-2 border-accent border-t-transparent rounded-full animate-spin mb-3" />
-        <p className="text-sm text-gray-400">전체 알트코인 데이터 수집 중...</p>
-        <p className="text-xs text-gray-500 mt-1">처음 실행 시 코인 수에 따라 1~3분 (바이낸스 요청 한도 내에서 천천히 받음) · 30분 내 재실행은 빠름</p>
+        <p className="text-sm text-gray-400">
+          전체 알트코인 데이터 수집 중...
+          {progress && progress.total > 0 && <span className="num text-gray-200"> {progress.done} / {progress.total}개 ({Math.floor(progress.done / progress.total * 100)}%)</span>}
+        </p>
+        <p className="text-xs text-gray-500 mt-1">처음 실행 시 코인 수에 따라 보통 3~10분 (바이낸스 요청 한도 내에서 천천히 받음, 다른 화면으로 가도 계속됨) · 30분 내 재실행은 빠름</p>
       </div>
     );
   }
@@ -457,7 +461,8 @@ export default function Strategy() {
   const {
     draftConditions, draftTrade, draftSide, setDraftConditions, setDraftTrade, setDraftSide,
     strategies, setStrategies,
-    validationResult, setValidationResult, validating, setValidating
+    validationResult, setValidationResult, validating, setValidating,
+    validateProgress, setValidateProgress
   } = useStore();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -525,8 +530,12 @@ export default function Strategy() {
     if (checkEmpty()) return;
     setValidating(true);
     setValidationResult(null);
+    setValidateProgress(null);
     try {
-      const result: ValidationResult = await validateStrategy({ conditions: draftConditions, trade: draftTrade, side: draftSide });
+      const result: ValidationResult = await validateStrategy(
+        { conditions: draftConditions, trade: draftTrade, side: draftSide },
+        (done, total) => setValidateProgress({ done, total }),
+      );
       setValidationResult(result);
     } catch (e: any) {
       alert(`검증 오류: ${e.response?.data?.error ?? e.message}`);
@@ -1035,7 +1044,7 @@ export default function Strategy() {
             {validating ? '분석 중...' : '승률 검증'}
           </button>
         </div>
-        <ValidationPanel result={validationResult} loading={validating} conditions={draftConditions} trade={draftTrade} side={draftSide} />
+        <ValidationPanel result={validationResult} loading={validating} progress={validateProgress} conditions={draftConditions} trade={draftTrade} side={draftSide} />
       </div>
 
       {/* 저장 */}

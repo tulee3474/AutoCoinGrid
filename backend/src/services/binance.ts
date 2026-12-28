@@ -1,4 +1,5 @@
 import axios, { AxiosInstance } from 'axios';
+import { AsyncLocalStorage } from 'async_hooks';
 import crypto from 'crypto';
 import { Kline } from '../types';
 import { getAllMarkPrices, isMarkPriceStreamHealthy } from './binanceMarketStream';
@@ -47,6 +48,20 @@ function recordApiUsage(kind: 'spot' | 'futures', url: string | undefined, heade
 let futuresWeight = { minute: 0, used: 0 };
 export const BULK_FUTURES_WEIGHT_CAP = 1400;
 
+// ── 대량 조회끼리의 우선순위 ─────────────────────────────────────
+// AI 학습(수십 분)과 사용자가 화면에서 기다리는 전략 검증(몇 분)이 겹치면 한도를 나눠 써 검증이 크게 늦어짐.
+// 기다리는 작업이 있는 동안에는 runInBackground로 실행한 작업의 몫을 줄인다 (멈추지는 않음)
+const backgroundWork = new AsyncLocalStorage<boolean>();
+let foregroundJobs = 0;
+const YIELD_WEIGHT_CAP = 400;
+const YIELD_FUNDING_CALLS = 100;
+const mustYield = () => foregroundJobs > 0 && backgroundWork.getStore() === true;
+export const runInBackground = <T>(fn: () => T): T => backgroundWork.run(true, fn);
+export async function runInForeground<T>(fn: () => Promise<T>): Promise<T> {
+  foregroundJobs++;
+  try { return await fn(); } finally { foregroundJobs--; }
+}
+
 // ── /futures/data/* (미결제약정·롱숏비율 이력) 전용 한도 ─────────────
 // 이 엔드포인트들은 weight와 별개로 IP당 5분 1000회 제한 → 자체적으로 분당 150회까지만 사용
 const dataCallTimes: number[] = [];
@@ -79,7 +94,7 @@ export async function acquireFuturesWeight(weight: number, cap = BULK_FUTURES_WE
     if (now < bannedUntil) { await new Promise(r => setTimeout(r, bannedUntil - now + 500)); continue; }
     const minute = Math.floor(now / 60_000);
     if (futuresWeight.minute !== minute) futuresWeight = { minute, used: 0 };
-    if (futuresWeight.used + weight <= cap) { futuresWeight.used += weight; return; }
+    if (futuresWeight.used + weight <= (mustYield() ? Math.min(cap, YIELD_WEIGHT_CAP) : cap)) { futuresWeight.used += weight; return; }
     // 이번 분 예산 소진 → 다음 분 시작(+여유 1초)까지 대기
     await new Promise(r => setTimeout(r, (minute + 1) * 60_000 - now + 1000));
   }
@@ -303,8 +318,11 @@ export class BinanceService {
         const now = Date.now();
         BinanceService.fundingCallTimes = BinanceService.fundingCallTimes.filter(t => now - t < 300_000);
         // 여러 페이지가 필요할 수 있어 페이지 상한만큼 여유가 생길 때까지 대기
-        if (BinanceService.fundingCallTimes.length + BinanceService.FUNDING_MAX_PAGES <= BinanceService.FUNDING_CALLS_PER_5M) break;
-        await new Promise(r => setTimeout(r, Math.max(1000, BinanceService.fundingCallTimes[0] + 300_000 - now + 500)));
+        const limit = mustYield() ? YIELD_FUNDING_CALLS : BinanceService.FUNDING_CALLS_PER_5M;
+        if (BinanceService.fundingCallTimes.length + BinanceService.FUNDING_MAX_PAGES <= limit) break;
+        // 양보 중이면 기다리는 작업이 끝났는지 자주 확인
+        const wait = BinanceService.fundingCallTimes[0] + 300_000 - now + 500;
+        await new Promise(r => setTimeout(r, Math.max(1000, mustYield() ? Math.min(wait, 10_000) : wait)));
       }
     }
     return this.getFundingRateHistoryInner(symbol, startTime);

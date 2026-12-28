@@ -164,12 +164,29 @@ export const runBacktest = (params: {
   btcDominance?: number;
 }) => api.post('/backtest/run', params).then(r => r.data);
 
-// 전략 성과 자동 검증 (상위 알트코인 멀티 백테스트 → 집계)
-export const validateStrategy = (params: {
-  conditions: StrategyConditions;
-  trade: TradeConfig;
-  side?: Side;
-}) => api.post('/backtest/validate', params, { timeout: 600_000 }).then(r => r.data);   // 첫 실행 1~3분 (nginx도 /api/backtest/ 600초)
+// 전략 성과 자동 검증 (전체 알트코인 백테스트 → 집계)
+// 몇 분 걸려 서버 작업으로 돌리고 2초마다 진행률을 조회 — 요청 하나로 기다리면 시간 제한에 걸림
+export async function validateStrategy(
+  params: { conditions: StrategyConditions; trade: TradeConfig; side?: Side },
+  onProgress?: (done: number, total: number) => void,
+) {
+  const { jobId } = (await api.post('/backtest/validate', params)).data as { jobId: string };
+  for (let misses = 0; ; ) {
+    await new Promise(r => setTimeout(r, 2000));
+    let j: { status: 'running' | 'done' | 'error'; done: number; total: number; result?: any; error?: string };
+    try {
+      j = (await api.get(`/backtest/validate/${jobId}`)).data;
+      misses = 0;
+    } catch (e: any) {
+      if (e.response?.status === 404) throw new Error('서버가 다시 시작돼 검증이 중단됐습니다. 다시 눌러주세요.');
+      if (++misses >= 15) throw e;   // 잠깐의 연결 끊김은 넘기고 계속 조회
+      continue;
+    }
+    if (j.status === 'done') return j.result;
+    if (j.status === 'error') throw new Error(j.error ?? '검증 실패');
+    onProgress?.(j.done, j.total);
+  }
+}
 
 // 백테스트 예측치 vs 실제 거래 로그 집계 비교용 — 전략의 conditions/trade/side + 실제 통계를 함께 반환
 export const getStrategyComparisonActual = (strategyId: string, type: 'live' | 'paper') =>

@@ -37,8 +37,10 @@ interface AppState {
   // 전략 성과 검증
   validationResult: ValidationResult | null;
   validating: boolean;
+  validateProgress: { done: number; total: number } | null;
   setValidationResult: (r: ValidationResult | null) => void;
   setValidating: (v: boolean) => void;
+  setValidateProgress: (p: { done: number; total: number } | null) => void;
 
   // 24h 급등 코인 목록 (Dashboard → Backtest 공유)
   topTickers: TopTicker[];
@@ -75,8 +77,10 @@ export const useStore = create<AppState>((set) => ({
 
   validationResult: null,
   validating: false,
+  validateProgress: null,
   setValidationResult: (validationResult) => set({ validationResult }),
   setValidating: (validating) => set({ validating }),
+  setValidateProgress: (validateProgress) => set({ validateProgress }),
 
   topTickers: [],
   setTopTickers: (topTickers) => set({ topTickers }),
