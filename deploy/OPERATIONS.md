@@ -152,14 +152,18 @@ docker system df
 # 새로 뜬 컨테이너부터는 자동으로 제한되지만, 기존 로그 파일 자체는 재시작 전까진 그대로 남음)
 sudo du -sh /var/lib/docker/containers/*/*-json.log 2>/dev/null | sort -rh | head -10
 
-# 사용하지 않는 이미지/빌드 캐시/중지된 컨테이너 수동 정리 (볼륨은 안 건드림)
-docker system prune -a -f
+# 수동 정리: 빌드 캐시, 안 쓰는 이미지, apt 캐시, 오래된 시스템 로그 (볼륨은 안 건드림)
+# ("docker system prune -a"만으로는 배포 실패로 남은 autocoin 이미지가 안 지워짐)
+sudo ./deploy/docker-cleanup.sh
 ```
+
+`deploy.sh`는 빌드 전에 이 정리를 먼저 하고, 여유가 1,100MB보다 적으면 빌드를 시작하지 않는다.
+배포가 실패하면 빌드 찌꺼기를 치우고, 기존 서버가 그대로 실행 중인지 알려준다.
 
 **자동 정리 등록** (매주 일요일 새벽 3시, 최초 1회만):
 ```bash
 chmod +x deploy/docker-cleanup.sh
-crontab -e
+sudo crontab -e   # apt 캐시·시스템 로그까지 정리하려면 root로 등록
 # 아래 한 줄 추가:
 # 0 3 * * 0 /home/ubuntu/autocoin/deploy/docker-cleanup.sh >> /home/ubuntu/autocoin/backend/data/backups/docker-cleanup.log 2>&1
 ```
